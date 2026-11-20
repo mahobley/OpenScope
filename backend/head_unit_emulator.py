@@ -532,7 +532,13 @@ def build_session_range_packet(
     relocation = (session_base - RANGE_PACKET_STATIC_BASE) & 0xFFFFFFFF
     for offset in range(12, 28, 4):
         static_word = int.from_bytes(packet[offset:offset + 4], "little")
-        if offset == 20 and range_value != "min":
+        if offset == 16:
+            # The range command ID is relative to the session's low byte.
+            # Keep the session prefix when adding the ID crosses 0xff.
+            relocated_word = (session_base & 0xFFFFFF00) | (
+                (static_word + relocation) & 0xFF
+            )
+        elif offset == 20 and range_value != "min":
             # Range selectors are banked 8:24 addresses. The low 24 bits
             # and bank byte relocate independently. A normal 32-bit carry or
             # borrow made the same numeric range select a different scale for
