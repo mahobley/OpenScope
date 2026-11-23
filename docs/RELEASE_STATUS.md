@@ -35,8 +35,8 @@ until the new installer completed.
 ## Linux verification
 
 User-authorized host: `ssh dori`.
-Current checkout, explicitly selected by the user: `/mnt/data/garmin_release`.
-Earlier build checkout: `/nvme1/openscope-release-build-20261014`.
+Current checkout, explicitly selected by the user: `/mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release`.
+Earlier build checkout: `/mnt/data2_8tb/code_assets/OpenScope/outputs/legacy-builds/20261014`.
 The final shared source update was applied to the current checkout after verifying
 its baseline commit `d82f7de` and clean tracked worktree. Its existing
 `backend/controller-settings.json` and copied Mac DMG were preserved.
@@ -135,12 +135,12 @@ The complete DMG/source/notice assets are in the local `dist/` directory.
 Linux: `ssh dori`, then:
 
 ```bash
-cd /mnt/data/garmin_release/desktop
+cd /mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release/desktop
 export PATH=/home/mahobley/.nvm/versions/node/v22.22.3/bin:$PATH
 npm run build:linux
 ```
 
-Use `/mnt/data/garmin_release`, as requested. Its `dist/` directory contains the
+Use `/mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release`, as requested. Its `dist/` directory contains the
 rebuilt AppImage and the matching third-party source and notice ZIPs.
 
 Windows PowerShell, using the prepared checkout:
