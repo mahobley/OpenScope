@@ -54,3 +54,4 @@ desktop/node_modules/
 # Local installers and personal controller settings
 /*.dmg
 /backend/controller-settings.json
+/testing_results/

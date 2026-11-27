@@ -861,6 +861,10 @@ def test_viewer_control_loop_uses_supplied_runtime():
             self.calls += 1
             if self.calls == 1:
                 return b"sonar:disable", ("127.0.0.1", 12345)
+            if self.calls in (2, 3):
+                if self.calls == 3:
+                    self.runtime.sonar_requests.queue[0].dispatched.set()
+                return b"sonar:status", ("127.0.0.1", 12345)
             self.runtime.stop.set()
             raise socket.timeout
 
@@ -876,10 +880,12 @@ def test_viewer_control_loop_uses_supplied_runtime():
 
     emulator.viewer_control_loop(runtime, control_socket)
 
-    assert runtime.sonar_requests.get_nowait() is False
+    assert runtime.sonar_requests.get_nowait().enabled is False
     assert other.sonar_requests.empty()
     assert control_socket.replies == [
-        (b"OK", ("127.0.0.1", 12345)),
+        (b"QUEUED", ("127.0.0.1", 12345)),
+        (b"QUEUED", ("127.0.0.1", 12345)),
+        (b"SENT", ("127.0.0.1", 12345)),
     ]
     assert control_socket.closed
 
@@ -925,25 +931,31 @@ def test_sonar_coordinator_uses_supplied_runtime_and_preserves_order():
     other = emulator.EmulatorRuntime()
     runtime.tcp_50224_ready.set()
     runtime.tcp_50227_ready.set()
-    runtime.sonar_requests.put(True)
+    expired_request = emulator.SonarDispatch(False, 0.0)
+    request = emulator.SonarDispatch(True, float("inf"))
+    runtime.sonar_requests.put(expired_request)
+    runtime.sonar_requests.put(request)
     thread = threading.Thread(
         target=emulator.sonar_command_coordinator,
         args=(runtime,),
     )
     thread.start()
 
-    enabled, state_sent = runtime.sonar_state_commands.get(timeout=1)
-    assert enabled is True
+    state_request, state_sent = runtime.sonar_state_commands.get(timeout=1)
+    assert state_request is request
     assert runtime.sonar_commands.empty()
     state_sent.set()
 
-    enabled, packet, command_sent = runtime.sonar_commands.get(timeout=1)
-    assert enabled is True
+    command_request, packet, command_sent = runtime.sonar_commands.get(timeout=1)
+    assert command_request is request
     assert packet == emulator.ENABLE_SONAR_PACKET
     assert other.sonar_state_commands.empty()
     assert other.sonar_commands.empty()
 
+    assert not request.dispatched.is_set()
     command_sent.set()
+    assert request.dispatched.wait(timeout=1)
+    assert not expired_request.dispatched.is_set()
     runtime.stop.set()
     thread.join(timeout=2)
     assert not thread.is_alive()
@@ -1566,6 +1578,39 @@ def test_session_sonar_state_packets_match_enable_disable_capture():
     )
 
 
+# TODO(hardware test): only the range command ID (offset 16) wrap is verified
+# on GLS10 hardware. The expected values for range offsets 12/24 (low bytes
+# 0xfc-0xff) and the sonar state words (low bytes 0xf4-0xff) assume the same
+# wrap and still need confirming in a GLS10 session with a base in that range.
+@pytest.mark.parametrize(
+    ("low_byte", "range_ids", "sonar_command_id", "next_state"),
+    [
+        (0xF3, (0xF5, 0x28, 0xF7), 0xFF, 0xF4),
+        (0xF4, (0xF6, 0x29, 0xF8), 0x00, 0xF5),
+        (0xFB, (0xFD, 0x30, 0xFF), 0x07, 0xFC),
+        (0xFC, (0xFE, 0x31, 0x00), 0x08, 0xFD),
+        (0xFD, (0xFF, 0x32, 0x01), 0x09, 0xFE),
+        (0xFE, (0x00, 0x33, 0x02), 0x0A, 0xFF),
+        (0xFF, (0x01, 0x34, 0x03), 0x0B, 0x00),
+    ],
+)
+def test_session_control_fields_wrap_at_low_byte_boundary(
+    low_byte, range_ids, sonar_command_id, next_state
+):
+    prefix = 0x82425E00
+    session_base = prefix | low_byte
+    packet = emulator.build_session_range_packet(10, session_base)
+    assert tuple(int.from_bytes(packet[i:i + 4], "little") for i in (12, 16, 24)) == tuple(
+        prefix | word for word in range_ids
+    )
+    for enabled in (True, False):
+        packet = emulator.build_session_sonar_state_packet(enabled, session_base)
+        assert tuple(int.from_bytes(packet[i:i + 4], "little") for i in range(12, 28, 4)) == (
+            session_base, prefix | sonar_command_id,
+            session_base if enabled else prefix | next_state, prefix | next_state,
+        )
+
+
 def test_session_perspective_packet_matches_transition_capture():
     session_base = 0x6D990606
 
@@ -1614,6 +1659,18 @@ def test_all_range_packet_words_are_session_relocated():
         session_base + 0x40924DD3
     ) & 0xFFFFFFFF
     assert int.from_bytes(packet_15[24:28], "little") == session_base + 4
+
+
+def test_range_command_id_wraps_without_changing_session_prefix():
+    # Both sessions continued streaming but ignored range changes when the
+    # command ID carried into the next byte.
+    for session_base, expected_word in (
+        (0xD27E40D3, "08407ed2"),
+        (0x9ED332CD, "0232d39e"),
+    ):
+        for range_value in (10, 20):
+            packet = emulator.build_session_range_packet(range_value, session_base)
+            assert packet[16:20].hex() == expected_word
 
 
 def test_range_selector_low_24_bit_carry_does_not_change_bank():
@@ -1765,6 +1822,45 @@ def test_disable_is_confirmed_by_stream_silence_or_rejected_by_continued_frames(
         assert control.sonar_transition_state == "failed"
     finally:
         control.close()
+
+
+def test_queued_disable_gets_full_confirmation_window_after_dispatch(monkeypatch):
+    class FakeSocket:
+        def __init__(self):
+            self.command = None
+            self.dispatched = False
+            self.sent = []
+
+        def sendto(self, command, _address):
+            self.command = command
+            self.sent.append(command)
+
+        def recvfrom(self, _size):
+            if self.command == b"sonar:status" and self.dispatched:
+                return b"SENT", ("127.0.0.1", 15)
+            return b"QUEUED", ("127.0.0.1", 15)
+
+    now = [1.0]
+    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
+    control = EmulatorControlClient(15)
+    control._socket.close()
+    control._socket = FakeSocket()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    assert not control.toggle_sonar()
+    now[0] = 6.5
+    assert control.observe_sonar_frame() is None
+    assert control.pending_sonar_enabled is False
+    assert control._socket.sent == [b"sonar:disable", b"sonar:status"]
+
+    control._socket.dispatched = True
+    now[0] = 7.0
+    assert control.observe_sonar_frame() is None
+    now[0] = 7.5
+    assert control.observe_sonar_frame() is None
+    now[0] = 9.6
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert control.current_sonar_enabled is False
 
 
 def test_first_sonar_enable_waits_longer_before_reporting_failure(monkeypatch):

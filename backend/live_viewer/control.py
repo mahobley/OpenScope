@@ -37,6 +37,7 @@ RANGE_PACKET_SUFFIX = bytes.fromhex("16 53 46 42")
 SONAR_PACKET_PREFIX = bytes.fromhex("d2 07 ef be 0a 00 00 00 01 07 07 01 02 01 00 a9 01")
 ENABLE_SONAR_PACKET = SONAR_PACKET_PREFIX + b"\x00"
 DISABLE_SONAR_PACKET = SONAR_PACKET_PREFIX + b"\x01"
+SONAR_DISPATCH_TIMEOUT_SECONDS = 15.0
 
 
 def build_range_packet(range_value: RangeValue) -> bytes:
@@ -70,6 +71,8 @@ class SonarStateTracker:
         self._sonar_attempts = 0
         self._last_sonar_attempt_at: Optional[float] = None
         self._sonar_enable_request_count = 0
+        self._sonar_dispatch_deadline: Optional[float] = None
+        self._next_sonar_dispatch_poll = 0.0
 
     @property
     def pending_sonar_enabled(self) -> Optional[bool]:
@@ -81,11 +84,15 @@ class SonarStateTracker:
             return self._pending_sonar_enabled
         return self.current_sonar_enabled
 
-    def _accept_sonar_request(self, enabled: bool) -> None:
+    def _accept_sonar_request(self, enabled: bool, *, queued: bool = False) -> None:
         self.last_requested_sonar_enabled = enabled
         self.sonar_transition_state = "pending"
         self._pending_sonar_enabled = enabled
         self._sonar_request_started = time.monotonic()
+        self._sonar_dispatch_deadline = (
+            self._sonar_request_started + SONAR_DISPATCH_TIMEOUT_SECONDS if queued else None
+        )
+        self._next_sonar_dispatch_poll = self._sonar_request_started
         if enabled and self._sonar_enable_request_count == 0:
             self._sonar_request_timeout_seconds = (
                 self.FIRST_ENABLE_REQUEST_TIMEOUT_SECONDS
@@ -100,15 +107,42 @@ class SonarStateTracker:
 
     def _finish_sonar_request(self, enabled: bool) -> None:
         self.current_sonar_enabled = enabled
+        self._clear_sonar_request()
+        self.sonar_transition_state = "confirmed"
+        if enabled:
+            self._flush_pending_ranges()
+
+    def _sonar_dispatch_status(self) -> bytes:
+        """Read the status of a queued request from the emulator."""
+        raise NotImplementedError
+
+    def _observe_sonar_dispatch(self, now: float) -> Optional[str]:
+        if self._sonar_dispatch_deadline is None:
+            return None
+        if now < self._next_sonar_dispatch_poll:
+            return "queued"
+        self._next_sonar_dispatch_poll = now + 0.25
+        status = self._sonar_dispatch_status()
+        if status == b"SENT":
+            self._sonar_dispatch_deadline = None
+            self._sonar_request_started = now
+            self._last_sonar_attempt_at = now
+            self._frame_at_sonar_request = self._last_sonar_frame_at
+            return None
+        if status != b"EXPIRED" and now < self._sonar_dispatch_deadline:
+            return "queued"
+        self._clear_sonar_request()
+        self.sonar_transition_state = "failed"
+        return "sonar_dispatch_failed"
+
+    def _clear_sonar_request(self) -> None:
         self._pending_sonar_enabled = None
         self._sonar_request_started = None
         self._sonar_request_timeout_seconds = None
         self._frame_at_sonar_request = None
         self._last_sonar_attempt_at = None
         self._sonar_attempts = 0
-        self.sonar_transition_state = "confirmed"
-        if enabled:
-            self._flush_pending_ranges()
+        self._sonar_dispatch_deadline = None
 
     def _resend_pending_sonar(self, enabled: bool) -> bool:
         """Subclasses resend one transition command without resetting state."""
@@ -136,6 +170,9 @@ class SonarStateTracker:
         """Incorporate a decoded frame and return a user-facing state event."""
         now = time.monotonic()
         self._last_sonar_frame_at = now
+        dispatch = self._observe_sonar_dispatch(now)
+        if dispatch is not None:
+            return None if dispatch == "queued" else dispatch
         if self._pending_sonar_enabled is True:
             self._finish_sonar_request(True)
             return "enabled_confirmed"
@@ -178,20 +215,18 @@ class SonarStateTracker:
 
     def observe_sonar_silence(self) -> Optional[str]:
         """Confirm disable only after a recently live stream actually stops."""
+        now = time.monotonic()
+        dispatch = self._observe_sonar_dispatch(now)
+        if dispatch is not None:
+            return None if dispatch == "queued" else dispatch
         if self._pending_sonar_enabled is True:
             assert self._sonar_request_started is not None
-            now = time.monotonic()
             request_timeout = (
                 self._sonar_request_timeout_seconds
                 or self.SONAR_REQUEST_TIMEOUT_SECONDS
             )
             if now - self._sonar_request_started >= request_timeout:
-                self._pending_sonar_enabled = None
-                self._sonar_request_started = None
-                self._sonar_request_timeout_seconds = None
-                self._last_sonar_attempt_at = None
-                self._frame_at_sonar_request = None
-                self._sonar_attempts = 0
+                self._clear_sonar_request()
                 self.sonar_transition_state = "failed"
                 return "enable_failed"
             self._retry_pending_sonar(now)
@@ -199,7 +234,6 @@ class SonarStateTracker:
         if self._pending_sonar_enabled is not False:
             return None
         assert self._sonar_request_started is not None
-        now = time.monotonic()
         request_age = now - self._sonar_request_started
         had_recent_stream = (
             self._frame_at_sonar_request is not None
@@ -493,15 +527,25 @@ class EmulatorControlClient(SonarStateTracker):
         except OSError:
             print(f"Sonar {value} command did not reach the emulator")
             return False
-        if reply != b"OK":
+        if reply not in (b"QUEUED", b"OK"):
             print(
                 f"Sonar {value} command rejected: "
                 f"{reply.decode('ascii', 'replace')}"
             )
             return False
-        self._accept_sonar_request(enabled)
+        self._accept_sonar_request(enabled, queued=reply == b"QUEUED")
         print(f"Sonar {value} request accepted; waiting for stream confirmation")
         return True
+
+    def _sonar_dispatch_status(self) -> bytes:
+        if self._socket is None:
+            return b""
+        try:
+            self._socket.sendto(b"sonar:status", self._address)
+            reply, _ = self._socket.recvfrom(64)
+        except OSError:
+            return b""
+        return reply
 
     def _resend_pending_sonar(self, enabled: bool) -> bool:
         if self._socket is None:
@@ -512,7 +556,7 @@ class EmulatorControlClient(SonarStateTracker):
             reply, _ = self._socket.recvfrom(64)
         except OSError:
             return False
-        return reply == b"OK"
+        return reply in (b"QUEUED", b"OK")
 
     def toggle_sonar(self) -> bool:
         if self.pending_sonar_enabled is not None:

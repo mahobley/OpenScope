@@ -1477,6 +1477,7 @@ def main() -> int:
         if sonar_outcome is not None:
             notice = {
                 "disabled_confirmed": "Sonar disabled; image stream stopped",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "enable_failed": (
                     "Warning: sonar failed to enable after repeated attempts"
                 ),
@@ -1711,6 +1712,7 @@ def main() -> int:
             notice = {
                 "stream_detected": "Sonar image stream detected",
                 "enabled_confirmed": "Sonar enabled; image stream confirmed",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "disable_failed": (
                     "Warning: sonar failed to disable after repeated attempts; "
                     "the GLS10 continued sending images"

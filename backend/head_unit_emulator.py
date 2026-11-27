@@ -41,6 +41,7 @@ from live_viewer.control import (
     DISABLE_SONAR_PACKET,
     ENABLE_SONAR_PACKET,
     RANGE_VALUE_BYTES,
+    SONAR_DISPATCH_TIMEOUT_SECONDS,
     build_range_packet,
 )
 from live_viewer.packets import SonarFrameAssembler, jpeg_dimensions
@@ -111,6 +112,16 @@ def experiment_is(name: str) -> bool:
 
 
 @dataclass
+class SonarDispatch:
+    enabled: bool
+    deadline: float
+    dispatched: threading.Event = field(default_factory=threading.Event)
+
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
+
+
+@dataclass
 class EmulatorRuntime:
     """Mutable synchronization state owned by one emulator run."""
 
@@ -128,12 +139,12 @@ class EmulatorRuntime:
         tuple[str | int, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_state_commands: queue.Queue[
-        tuple[bool, threading.Event]
+        tuple[SonarDispatch, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_commands: queue.Queue[
-        tuple[bool, bytes, threading.Event]
+        tuple[SonarDispatch, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
-    sonar_requests: queue.Queue[bool] = field(default_factory=queue.Queue)
+    sonar_requests: queue.Queue[SonarDispatch] = field(default_factory=queue.Queue)
 
 
 HEAD_50220 = bytes.fromhex(
@@ -524,6 +535,11 @@ def get_emulator_status(
     )
 
 
+def session_field(session_base: int, offset: int) -> int:
+    """Add a session field offset without carrying into the session prefix."""
+    return (session_base & 0xFFFFFF00) | ((session_base + offset) & 0xFF)
+
+
 def build_session_range_packet(
     range_value: str | int,
     session_base: int,
@@ -532,13 +548,21 @@ def build_session_range_packet(
     relocation = (session_base - RANGE_PACKET_STATIC_BASE) & 0xFFFFFFFF
     for offset in range(12, 28, 4):
         static_word = int.from_bytes(packet[offset:offset + 4], "little")
-        if offset == 16:
-            # The range command ID is relative to the session's low byte.
-            # Keep the session prefix when adding the ID crosses 0xff.
-            relocated_word = (session_base & 0xFFFFFF00) | (
-                (static_word + relocation) & 0xFF
+        if offset != 20:
+            # The range command ID at offset 16 (B + 0x35) is relative to the
+            # session's low byte. Keep the session prefix when adding the ID
+            # crosses 0xff. Verified on GLS10 hardware for low bytes 0xcb-0xff.
+            #
+            # TODO(hardware test): offsets 12 (B + 2) and 24 (B + 4) use the
+            # same low-byte wrap by analogy only. This differs from normal
+            # 32-bit addition only when the base's low byte is 0xfc-0xff, and
+            # no tested session has had a low byte that high. If range changes
+            # fail only in such sessions, restore normal addition for these
+            # two offsets.
+            relocated_word = session_field(
+                session_base, static_word - RANGE_PACKET_STATIC_BASE
             )
-        elif offset == 20 and range_value != "min":
+        elif range_value != "min":
             # Range selectors are banked 8:24 addresses. The low 24 bits
             # and bank byte relocate independently. A normal 32-bit carry or
             # borrow made the same numeric range select a different scale for
@@ -566,11 +590,16 @@ def build_session_range_packet(
 
 def build_session_sonar_state_packet(enabled: bool, session_base: int) -> bytes:
     """Build the 50224 state write paired with a 50227 sonar command."""
+    # TODO(hardware test): these words use the range command ID's low-byte
+    # wrap by analogy only. This differs from normal 32-bit addition only when
+    # the base's low byte is 0xf4-0xff, and no tested session has had a low
+    # byte that high. If enable or disable fails only in such sessions,
+    # restore normal 32-bit addition here.
     words = (
         session_base,
-        (session_base + 12) & 0xFFFFFFFF,
-        (session_base + (0 if enabled else 1)) & 0xFFFFFFFF,
-        (session_base + 1) & 0xFFFFFFFF,
+        session_field(session_base, 12),
+        session_field(session_base, 0 if enabled else 1),
+        session_field(session_base, 1),
     )
     return (
         bytes.fromhex("0409efbe1400000010000200")
@@ -1335,12 +1364,15 @@ def tcp_exchange(
                             range_packet.hex(),
                         )
                     try:
-                        sonar_enabled, sent = (
+                        request, sent = (
                             runtime.sonar_state_commands.get_nowait()
                         )
                     except queue.Empty:
                         pass
                     else:
+                        if request.expired():
+                            continue
+                        sonar_enabled = request.enabled
                         sock.sendall(build_session_sonar_state_packet(
                             sonar_enabled, session_base))
                         if sonar_enabled:
@@ -1387,17 +1419,19 @@ def tcp_exchange(
                 last_heartbeat = time.monotonic()
                 while not runtime.stop.wait(.01):
                     try:
-                        enabled, packet, sent = (
+                        request, packet, sent = (
                             runtime.sonar_commands.get_nowait()
                         )
                     except queue.Empty:
                         pass
                     else:
+                        if request.expired():
+                            continue
                         sock.sendall(packet)
                         sent.set()
                         LOG.info(
                             "%s GLS10 sonar transmission",
-                            "Enabled" if enabled else "Disabled",
+                            "Enabled" if request.enabled else "Disabled",
                         )
                     now = time.monotonic()
                     if (
@@ -1447,43 +1481,39 @@ def sonar_command_coordinator(runtime: EmulatorRuntime) -> None:
     """Deliver accepted sonar requests once both control sessions are ready."""
     while not runtime.stop.is_set():
         try:
-            enabled = runtime.sonar_requests.get(timeout=1)
+            request = runtime.sonar_requests.get(timeout=1)
         except queue.Empty:
             continue
-        while not runtime.stop.is_set():
-            if (runtime.tcp_50224_ready.wait(.25) and
-                    runtime.tcp_50227_ready.is_set()):
+        while not runtime.stop.is_set() and not request.expired():
+            if runtime.tcp_50224_ready.is_set() and runtime.tcp_50227_ready.is_set():
                 break
+            runtime.stop.wait(.05)
         if runtime.stop.is_set():
             return
+        if request.expired():
+            continue
 
-        packet = ENABLE_SONAR_PACKET if enabled else DISABLE_SONAR_PACKET
-        def send_state() -> bool:
-            sent = threading.Event()
-            runtime.sonar_state_commands.put((enabled, sent))
-            while not runtime.stop.is_set() and not sent.wait(.25):
-                pass
-            return not runtime.stop.is_set()
+        packet = ENABLE_SONAR_PACKET if request.enabled else DISABLE_SONAR_PACKET
 
-        def send_command() -> bool:
+        def send_and_wait(commands, *args) -> bool:
             sent = threading.Event()
-            runtime.sonar_commands.put((enabled, packet, sent))
-            while not runtime.stop.is_set() and not sent.wait(.25):
-                pass
-            return not runtime.stop.is_set()
+            commands.put((request, *args, sent))
+            while not runtime.stop.is_set() and not request.expired():
+                if sent.wait(.05):
+                    return True
+            return sent.is_set()
 
         if experiment_is("ctrl-03-command-first"):
-            if not send_command():
-                return
-            if not send_state():
-                return
+            delivered = (send_and_wait(runtime.sonar_commands, packet)
+                         and send_and_wait(runtime.sonar_state_commands))
         else:
-            if not send_state():
-                return
+            if not send_and_wait(runtime.sonar_state_commands):
+                continue
             if experiment_is("ctrl-03-state-delay-500ms"):
                 runtime.stop.wait(.5)
-            if not send_command():
-                return
+            delivered = send_and_wait(runtime.sonar_commands, packet)
+        if delivered:
+            request.dispatched.set()
 
 
 def viewer_control_loop(
@@ -1492,6 +1522,8 @@ def viewer_control_loop(
 ) -> None:
     """Accept validated range and sonar commands from the local viewer."""
     sock.settimeout(1)
+    last_sonar_request = None
+    last_sonar_address = None
     while not runtime.stop.is_set():
         try:
             command, address = sock.recvfrom(64)
@@ -1518,18 +1550,29 @@ def viewer_control_loop(
                 sock.sendto(b"QUEUED", address)
                 continue
             elif operation == "sonar":
+                if raw_value == "status":
+                    if last_sonar_request is None or address != last_sonar_address:
+                        reply = b"ERROR"
+                    elif last_sonar_request.dispatched.is_set():
+                        reply = b"SENT"
+                    else:
+                        reply = b"EXPIRED" if last_sonar_request.expired() else b"QUEUED"
+                    sock.sendto(reply, address)
+                    continue
                 enabled = {"enable": True, "disable": False}[raw_value]
                 # Keep the captured 50224-state then 50227-command ordering,
                 # but let a control click survive session startup/reconnect.
-                runtime.sonar_requests.put(enabled)
-                sock.sendto(b"OK", address)
+                last_sonar_request = SonarDispatch(
+                    enabled, time.monotonic() + SONAR_DISPATCH_TIMEOUT_SECONDS
+                )
+                last_sonar_address = address
+                runtime.sonar_requests.put(last_sonar_request)
+                sock.sendto(b"QUEUED", address)
                 continue
             else:
                 raise ValueError
         except (KeyError, UnicodeDecodeError, ValueError):
             sock.sendto(b"ERROR", address)
-        else:
-            sock.sendto(b"OK" if sent.wait(.5) else b"NOT_READY", address)
     sock.close()
 
 

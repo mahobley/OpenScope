@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Fix range changes being ignored for a whole session when the range command
+  ID carried past the session base's low byte (about one session in five).
+- Start the sonar enable/disable retry and confirmation timers only once the
+  command has actually been sent to the GLS10. Previously a request made before
+  the control channels were ready triggered repeated Disable writes. A request
+  that cannot be sent within 15 seconds now shows a warning.
+
 ## 0.1.0 — beta
 
 - Desktop sonar viewer for GLS10 with an LVS32 transducer, with live sonar,
