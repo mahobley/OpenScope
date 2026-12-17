@@ -20,7 +20,13 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
-QUALIFIED_COMMIT = "f4468083686e368c4e634261cb76cf3b39a0f08f"
+QUALIFIED_COMMIT = "d754a0af70dfd18e5e2b28385b99ce9d5855d45b"
+# The viewer retries a pending Disable every second, but the GLS10 takes about
+# 5-8 s to stop streaming, so a few retries per Disable are expected. Only a
+# request that uses every retry is reported as unexpected: the first send is
+# attempt 1 of SonarStateTracker.SONAR_MAX_ATTEMPTS (5) in
+# backend/live_viewer/control.py, so at most 4 retries are logged.
+DISABLE_RETRY_LIMIT = 4
 STAGE_TOTALS = (10, 60, 300, 500)
 BOUNDARIES = ("CA", "CB", "F3", "F4", "FB", "FC", "FD", "FE", "FF")
 BASE_RE = re.compile(r"session relocation base: 0x([0-9a-f]+)")
@@ -116,12 +122,14 @@ def update_summary(phase):
         f"Estimated remaining in this stage: {eta/60:.1f} min" if average else "ETA pending",
         f"Projected time for 490 trials: {490 * (average + GAP)/3600:.2f} h" if len(stage_one) == 10 else
         "490-trial projection pending completion of stage 1",
+        "Disable retries per trial (expected while the GLS10 stops streaming): "
+        + str(dict(sorted(collections.Counter(t.get("disable_retries", 0) for t in complete).items()))),
         "",
         "Unexpected behavior and unresolved observations",
     ]
     body.extend(f"Trial {t['trial']}: {detail}" for t in TRIALS for detail in t["issues"])
-    body.extend(f"Trial {t['trial']}: Disable retried {t['disable_retries']} time(s)"
-                for t in TRIALS if t.get("disable_retries"))
+    body.extend(f"Trial {t['trial']}: Disable used all {t['disable_retries']} retries"
+                for t in TRIALS if t.get("disable_retries", 0) >= DISABLE_RETRY_LIMIT)
     temp = DIRECTORY / "summary.tmp"
     temp.write_text("\n".join(body) + "\n")
     temp.replace(DIRECTORY / "summary.txt")

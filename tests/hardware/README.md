@@ -9,7 +9,10 @@ session. The GLS10 can reuse a base, so the report counts distinct bases and
 records the sample distribution.
 
 The earlier local snapshots are historical evidence. The November 23 full run
-reported 172 passing sessions with retries on every Disable. Subsequent
+reported 172 passing sessions with 1-2 retries on every Disable. These
+are expected: the viewer retries each second and the GLS10 takes about 5-8 s
+to stop streaming. The summary lists retry counts separately and flags only
+a Disable that used all four retries. Subsequent
 filtered runs logged initialization timeouts and observed FC, FE and FF.
 The FD-targeted run negotiated 110 sessions without seeing FD. Use the raw
 prior logs if you need to compare firmware, timing, or a specific event.
@@ -40,11 +43,11 @@ copy `gls10_campaign.py` to the Pi first and set RUNNER to the copied path.
 ```bash
 RUNNER="$HOME/OpenScope/tests/hardware/gls10_campaign.py"
 SRC="$HOME/OpenScope-gls10-qualification"
-RESULTS="$SRC/testing_results/pi-f446808-campaign"
+RESULTS="$SRC/testing_results/pi-d754a0a-campaign"
 git clone --branch fix/range-command-id-byte-wrap --single-branch \
   https://github.com/mahobley/OpenScope.git "$SRC"
 cd "$SRC"
-git switch --detach f4468083686e368c4e634261cb76cf3b39a0f08f
+git switch --detach d754a0af70dfd18e5e2b28385b99ce9d5855d45b
 git status -sb
 git log -3 --oneline
 git status --porcelain --untracked-files=no
@@ -56,7 +59,10 @@ python3.12 -m venv .venv
 .venv/bin/python "$RUNNER" --help
 ```
 
-Expect commit `f446808`, no tracked changes, and zero pytest failures. Review
+Expect commit `d754a0a`, no tracked changes, and zero pytest failures. The
+commit must be on the GitHub branch before you clone. If it is rewritten
+before pushing, update `QUALIFIED_COMMIT` in `gls10_campaign.py` and the
+hash and results path above to match. Review
 the results before the hardware launch. The runner checks the pinned commit
 and tracked working tree again at each launch.
 
@@ -69,7 +75,7 @@ directory, runner, and gap for all four stages.
 ```bash
 RUNNER="$HOME/OpenScope/tests/hardware/gls10_campaign.py"
 SRC="$HOME/OpenScope-gls10-qualification"
-RESULTS="$SRC/testing_results/pi-f446808-campaign"
+RESULTS="$SRC/testing_results/pi-d754a0a-campaign"
 IFACE=eth0
 mkdir -p "$RESULTS"
 sudo -v
@@ -193,6 +199,6 @@ result directories.
 A controller/API or cleanup failure, or three consecutive failed trials,
 halts the campaign for review. Stop the run immediately if lab staff
 identify a hardware safety concern. Keep a dated investigation entry for
-each failure or unexplained retry, including classification, repro steps,
+each failure or Disable that used all its retries, including classification, repro steps,
 root cause evidence, proposed fix and verification. Hand off the summary
 with any missing coverage and unresolved issues even if all 500 trials finish.
