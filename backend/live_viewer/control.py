@@ -518,7 +518,7 @@ class EmulatorControlClient(SonarStateTracker):
             self._socket = None
 
     def set_sonar_enabled(self, enabled: bool) -> bool:
-        if self._socket is None:
+        if self._socket is None or self.pending_sonar_enabled is not None:
             return False
         value = "enable" if enabled else "disable"
         try:
@@ -559,8 +559,6 @@ class EmulatorControlClient(SonarStateTracker):
         return reply in (b"QUEUED", b"OK")
 
     def toggle_sonar(self) -> bool:
-        if self.pending_sonar_enabled is not None:
-            return False
         return self.set_sonar_enabled(self.current_sonar_enabled is not True)
 
     def set_range(self, range_value: RangeValue) -> bool:

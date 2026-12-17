@@ -1847,7 +1847,7 @@ def test_queued_disable_gets_full_confirmation_window_after_dispatch(monkeypatch
     control._socket = FakeSocket()
     assert control.observe_sonar_frame() == "stream_detected"
     assert control.set_sonar_enabled(False)
-    assert not control.toggle_sonar()
+    assert not control.set_sonar_enabled(True)
     now[0] = 6.5
     assert control.observe_sonar_frame() is None
     assert control.pending_sonar_enabled is False
