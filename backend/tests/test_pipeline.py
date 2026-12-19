@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from live_viewer.frame_file import read_frame_file
 from live_viewer.pipeline import CaptureLoop, CapturedFrame, LatestFrame
 from live_viewer.recording import RecordingState
 from packet_io import CaptureError
@@ -111,7 +112,8 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
     for name in ("extract_temperature_c", "extract_tilt_degrees", "extract_roll_degrees"):
         monkeypatch.setattr(viewer, name, lambda _payload: None)
     monkeypatch.setattr(viewer, "decode_packet_frame", lambda pkt, _assembler:
-                        (pkt.frame_id, np.full((2, 3), pkt.frame_id, dtype=np.uint8), bytes(prejpg)))
+                        (pkt.frame_id, np.full((2, 3), pkt.frame_id, dtype=np.uint8), bytes(prejpg),
+                         b"\xff\xd8sonar jpeg %d\xff\xd9" % pkt.frame_id))
     monkeypatch.setattr("live_viewer.recording.make_video_writer", lambda *_args: FakeWriter())
     monkeypatch.setattr(viewer.cv2, "destroyAllWindows", lambda: None)
 
@@ -132,7 +134,7 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
         if len(renders) == 1:
             rendering.set()
             assert saved.wait(3), "raw saving waited for rendering"
-            assert len(list(tmp_path.rglob("*_raw_rotated.png"))) == (0 if format == "video" else 10)
+            assert len(list(tmp_path.rglob("frame_*.jpg"))) == (0 if format == "video" else 10)
             return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
         return finish_render(image)
 
@@ -159,17 +161,20 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
     assert viewer.main() == 0
     assert ready.exists()
     for frame_id in ([] if format == "video" else range(1, 11)):
-        path = next(tmp_path.rglob(f"frame_{frame_id:06d}_raw_rotated.png"))
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-        np.testing.assert_array_equal(image, np.full((3, 2), frame_id, dtype=np.uint8))
-        metadata = path.with_name(f"frame_{frame_id:06d}_warp_metadata.txt").read_text()
-        assert str(1700000000.0 + frame_id) in metadata
+        path = next(tmp_path.rglob(f"frame_{frame_id:06d}.jpg"))
+        saved_frame = read_frame_file(path.read_bytes())
+        # The archive holds the sonar's bytes, untouched by display settings.
+        assert saved_frame.jpeg == b"\xff\xd8sonar jpeg %d\xff\xd9" % frame_id
+        assert saved_frame.image_intact and saved_frame.prejpg == bytes(prejpg)
+        assert saved_frame.frame_id == frame_id
+        assert saved_frame.capture_time == 1700000000.0 + frame_id
+        assert [item.name for item in path.parent.iterdir() if item.suffix != ".jpg"] == []
     if format == "png":
         assert not writers
     else:
         assert writers and all(writer.released for writer in writers)
     if format == "video":
-        assert not list(tmp_path.rglob("*_warp_metadata.txt"))
+        assert not list(tmp_path.rglob("frame_*.jpg"))
         assert not list(tmp_path.glob("frames_*"))
 
 

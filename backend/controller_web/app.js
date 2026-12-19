@@ -163,7 +163,7 @@ function sessionConfig({fullDiscovery = false} = {}) {
     startup_range: document.querySelector("#startup-range").value,
     autosave_raw: false,
     autosave_echogram: false,
-    autosave_minutes: 10,
+    autosave_minutes: 5,
     save_frames: true,
     auto_configure_interface: fullDiscovery || document.querySelector("#auto-configure-interface").checked,
     debug: document.querySelector("#debug").checked

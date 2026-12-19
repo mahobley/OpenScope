@@ -8,6 +8,18 @@
   command has actually been sent to the GLS10. Previously a request made before
   the control channels were ready triggered repeated Disable writes. A request
   that cannot be sent within 15 seconds now shows a warning.
+- Record sonar frames as the GLS10's own JPEG, byte for byte, in place of a PNG
+  of the decoded image. Each `frame_NNNNNN.jpg` carries its metadata inside the
+  file: capture time, temperature, tilt, roll, requested range and the sonar's
+  range and beam-angle data, protected by checksums. The separate
+  `_warp_metadata.txt` and `_theta.csv` files are no longer written, so a
+  recording has one file per frame instead of three. The image is no longer
+  rotated. See "Recorded frame files" in `backend/README.md`.
+- Save recorded frames in a separate folder for each recording clip
+  (`frames_…`, `frames_…_002`, …) instead of one folder for the whole session.
+  On exFAT drives a single large folder slowed frame saving from about 17 to
+  2 frames per second over a four-hour recording.
+- Change the default autosave segment length from 10 to 5 minutes.
 
 ## 0.1.0 — beta
 

@@ -193,7 +193,7 @@ class SessionConfig:
         if startup_range not in RANGE_VALUES:
             raise ValueError("Unsupported startup range")
         try:
-            autosave_minutes = float(value.get("autosave_minutes", 10))
+            autosave_minutes = float(value.get("autosave_minutes", 5))
         except (TypeError, ValueError) as exc:
             raise ValueError("Autosave minutes must be a number") from exc
         if not 0 < autosave_minutes <= 1440:

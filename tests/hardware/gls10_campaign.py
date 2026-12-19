@@ -250,12 +250,14 @@ class Trial:
 
         outcome, latest = self.wait_for(completed, 35 if enabled else 23, label)
         if outcome == "pass" and not enabled:
-            quiet_sequence = latest.get("frame_sequence")
+            # frame_sequence also counts republished frozen frames, so use the
+            # decoded device frame id to detect a stream that resumed.
+            quiet_frame = latest.get("frame_id")
             check_until = min(time.monotonic() + 2.5, self.limit)
             while not STOP.is_set() and time.monotonic() < check_until:
                 STOP.wait(.25)
                 latest = self.view() or latest
-                if latest.get("streaming") or latest.get("frame_sequence") != quiet_sequence:
+                if latest.get("streaming") or latest.get("frame_id") != quiet_frame:
                     outcome = "resumed"
                     break
             state = self.controller()
