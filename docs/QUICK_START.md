@@ -67,8 +67,8 @@ that range changes actually take effect. Disabling sonar can fail intermittently
 and range control can require a restart; see [known issues](KNOWN_ISSUES.md).
 
 Scroll to **Recording & outputs**, choose a destination and recording format,
-then **Apply paths** before recording. You can record video, PNGs with metadata,
-or both. Stop recording before changing output formats or disconnecting a drive.
+then **Apply paths** before recording. You can record video, JPEG frames with
+metadata, or both. Stop recording before changing output formats or disconnecting a drive.
 Stop recording and the session before quitting the app.
 
 If startup fails, use **Export diagnostics** and follow the issue-reporting

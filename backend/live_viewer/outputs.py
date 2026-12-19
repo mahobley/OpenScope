@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 import re
 import tempfile
 import time
@@ -14,15 +13,13 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from live_viewer.frame_file import build_frame_file
 from live_viewer.permissions import make_user_editable
 
-THETA_TABLE_OFFSET = 68
 RANGE_SCALE_OFFSET = 32
 RANGE_FEET_SCALE = 2.221279251
 RANGE_FEET_OFFSET = 0.020227821
 FEET_TO_METERS = 0.3048
-CELSIUS_TO_FAHRENHEIT_SCALE = 9.0 / 5.0
-CELSIUS_TO_FAHRENHEIT_OFFSET = 32.0
 ANSI_RED = "\033[91m"
 ANSI_BOLD = "\033[1m"
 ANSI_RESET = "\033[0m\033[49m\033[22m\033[23m\033[24m\033[25m\033[25m\033[27m\033[28m\033[29m"
@@ -95,16 +92,22 @@ def intensity_histogram(raw_frame: np.ndarray) -> dict[str, object]:
     }
 
 
-def save_decoded_frame(
+def save_frame_file(
     outdir: Path,
     frame_id: int,
-    raw_view_img: np.ndarray,
+    jpeg: bytes,
     prejpg: bytes,
-    polar_shape: tuple[int, int],
     capture_time: float,
-    temperature_c: Optional[float],
-) -> None:
-    """Save the rotated raw frame and warp metadata."""
+    temperature_c: Optional[float] = None,
+    tilt_degrees: Optional[float] = None,
+    roll_degrees: Optional[float] = None,
+    requested_range: object = None,
+) -> Path:
+    """Save the sonar's own JPEG with its metadata embedded; see frame_file."""
+    contents = build_frame_file(
+        jpeg, prejpg, frame_id, capture_time, temperature_c,
+        tilt_degrees, roll_degrees, requested_range,
+    )
     outdir.mkdir(parents=True, exist_ok=True)
     stem = f"frame_{frame_id:06d}"
     # Reserve a complete capture name, including when IDs reset or repeat.
@@ -113,37 +116,25 @@ def save_decoded_frame(
         try:
             descriptor = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(descriptor)
-            if any((outdir / f"{stem}{suffix}").exists() for suffix in
-                   ("_raw_rotated.png", "_warp_metadata.txt", "_theta.csv")):
+            if (outdir / f"{stem}.jpg").exists():
                 claim.unlink()
                 stem = f"frame_{frame_id:06d}_{uuid.uuid4().hex[:12]}"
                 continue
             break
         except FileExistsError:
             stem = f"frame_{frame_id:06d}_{uuid.uuid4().hex[:12]}"
+    target = outdir / f"{stem}.jpg"
+    staging = outdir / f".{stem}.jpg.part"
     try:
-        # Encode all files first; publish the PNG last as the completion marker.
-        with tempfile.TemporaryDirectory(prefix=".capture-", dir=outdir) as temporary:
-            staging = Path(temporary)
-            image_path = staging / f"{stem}_raw_rotated.png"
-            if not cv2.imwrite(str(image_path), raw_view_img):
-                raise RuntimeError(f"OpenCV could not write {image_path}")
-            save_warp_metadata(staging, stem, frame_id, prejpg, polar_shape,
-                               capture_time, temperature_c)
-            published = []
-            try:
-                for source in sorted(staging.iterdir(), key=lambda path: path == image_path):
-                    target = outdir / source.name
-                    source.replace(target)
-                    published.append(target)
-                    make_user_editable(target)
-            except OSError:
-                for target in published:
-                    target.unlink(missing_ok=True)
-                raise
+        # Publish only a completely written file.
+        staging.write_bytes(contents)
+        staging.replace(target)
+        make_user_editable(target)
         make_user_editable(outdir)
     finally:
+        staging.unlink(missing_ok=True)
         claim.unlink(missing_ok=True)
+    return target
 
 
 class DiskSpaceGuard:
@@ -197,70 +188,6 @@ def write_image_atomic(output: Path, image: np.ndarray) -> Path:
         staging.unlink(missing_ok=True)
 
 
-def save_warp_metadata(
-    outdir: Path,
-    stem: str,
-    frame_id: int,
-    prejpg: bytes,
-    polar_shape: tuple[int, int],
-    capture_time: float,
-    temperature_c: Optional[float],
-) -> None:
-    """Write human-readable warp metadata beside the binary pre-JPEG block."""
-    n_theta, n_range = polar_shape
-    theta = read_theta_from_prejpg(prejpg, n_theta)
-    range_scale = read_float32_from_prejpg(prejpg, RANGE_SCALE_OFFSET)
-    selected_range_ft = estimate_selected_range_feet(range_scale)
-    selected_range_m = feet_to_meters(selected_range_ft)
-    captured_at = datetime.fromtimestamp(capture_time)
-    temperature_f = celsius_to_fahrenheit(temperature_c)
-    summary = [
-        f"frame_id: {frame_id}",
-        f"capture_unix_time: {capture_time:.6f}",
-        f"capture_datetime_local: {captured_at.strftime('%Y-%m-%d %H:%M:%S.%f')}",
-        f"capture_date_local: {captured_at.strftime('%Y-%m-%d')}",
-        f"capture_time_local: {captured_at.strftime('%H:%M:%S.%f')}",
-        f"temperature_celsius: {format_optional_float(temperature_c)}",
-        f"temperature_fahrenheit: {format_optional_float(temperature_f)}",
-        f"source_polar_rows_theta: {n_theta}",
-        f"source_polar_columns_range: {n_range}",
-        f"prejpg_bytes: {len(prejpg)}",
-        f"range_scale_offset_bytes: {RANGE_SCALE_OFFSET}",
-        f"range_scale_raw_float32: {format_optional_float(range_scale)}",
-        f"estimated_selected_range_feet: {format_optional_float(selected_range_ft)}",
-        f"estimated_selected_range_meters: {format_optional_float(selected_range_m)}",
-        f"estimated_feet_per_range_column: {format_optional_float(selected_range_ft / n_range if selected_range_ft is not None else None)}",
-        f"estimated_meters_per_range_column: {format_optional_float(selected_range_m / n_range if selected_range_m is not None else None)}",
-        f"theta_table_offset_bytes: {THETA_TABLE_OFFSET}",
-        "theta_units: degrees",
-        f"theta_count: {0 if theta is None else len(theta)}",
-    ]
-    if theta is not None and len(theta) > 0:
-        summary.extend(
-            [
-                f"theta_min_degrees: {float(np.degrees(np.min(theta))):.6f}",
-                f"theta_max_degrees: {float(np.degrees(np.max(theta))):.6f}",
-                f"theta_first_degrees: {float(np.degrees(theta[0])):.6f}",
-                f"theta_last_degrees: {float(np.degrees(theta[-1])):.6f}",
-                f"theta_csv: {stem}_theta.csv",
-            ]
-        )
-        write_theta_csv(outdir / f"{stem}_theta.csv", theta)
-    else:
-        summary.append("theta_csv: unavailable")
-
-    (outdir / f"{stem}_warp_metadata.txt").write_text("\n".join(summary) + "\n")
-
-
-def read_theta_from_prejpg(prejpg: bytes, n_theta: int) -> Optional[np.ndarray]:
-    need = THETA_TABLE_OFFSET + n_theta * 4
-    if len(prejpg) < need:
-        return None
-    return np.frombuffer(prejpg[THETA_TABLE_OFFSET:need], dtype="<f4").astype(
-        np.float64
-    )
-
-
 def read_float32_from_prejpg(prejpg: bytes, offset: int) -> Optional[float]:
     need = offset + 4
     if len(prejpg) < need:
@@ -278,25 +205,6 @@ def feet_to_meters(value: Optional[float]) -> Optional[float]:
     if value is None:
         return None
     return value * FEET_TO_METERS
-
-
-def celsius_to_fahrenheit(value: Optional[float]) -> Optional[float]:
-    if value is None:
-        return None
-    return value * CELSIUS_TO_FAHRENHEIT_SCALE + CELSIUS_TO_FAHRENHEIT_OFFSET
-
-
-def format_optional_float(value: Optional[float]) -> str:
-    if value is None:
-        return "unavailable"
-    return f"{value:.6f}"
-
-
-def write_theta_csv(path: Path, theta: np.ndarray) -> None:
-    lines = ["row,theta_degrees"]
-    for row, value in enumerate(theta):
-        lines.append(f"{row},{float(np.degrees(value)):.6f}")
-    path.write_text("\n".join(lines) + "\n")
 
 
 def choose_save_root(default: Path = Path("recordings")) -> Path:
