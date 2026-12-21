@@ -64,7 +64,7 @@ from live_viewer.outputs import (
     feet_to_meters,
     read_float32_from_prejpg,
     safe_name,
-    save_decoded_frame,
+    save_frame_file,
     intensity_histogram,
     preflight_output_paths,
     under_save_root,
@@ -81,7 +81,11 @@ from live_viewer.packet_logger import (
 )
 from live_viewer.permissions import make_user_editable
 from live_viewer.packets import SonarFrameAssembler, parse_chunk_header
-from live_viewer.recording import EchogramImageRecordingState, RecordingState
+from live_viewer.recording import (
+    EchogramImageRecordingState,
+    RecordingState,
+    frames_segment_dir,
+)
 from live_viewer.rate import RecentFrameRate
 from live_viewer.state import (
     MotionState,
@@ -139,7 +143,8 @@ def is_image_chunk(payload: bytes, stream_filter: Optional[int]) -> bool:
     return stream_filter is None or header.stream_id == stream_filter
 
 
-def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optional[tuple[int, np.ndarray, bytes]]:
+def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optional[tuple[int, np.ndarray, bytes, bytes]]:
+    """Return (frame ID, decoded image, pre-JPEG block, JPEG as received)."""
     result = assembler.add_payload(payload)
     if result is None:
         return None
@@ -150,7 +155,7 @@ def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optio
     if img is None:
         return None
 
-    return frame_id, img, prejpg
+    return frame_id, img, prejpg, jpg
 
 
 def update_echogram_window(
@@ -480,9 +485,9 @@ def main() -> int:
     parser.add_argument("--web-port", type=int, default=8765, help="Browser viewer port; default: 8765")
     parser.add_argument("--stream", default="0x00060044", help="Stream ID hex, or 'all'")
     parser.add_argument("--save", type=Path, default=None, help="Optional folder to save display-oriented frame images")
-    parser.add_argument("--frames-dir", type=Path, default=Path("frames"), help="Folder for rotated raw PNG frames saved while raw recording is active; default: frames")
-    parser.add_argument("--no-save-frames", action="store_true", help="Disable saving decoded PNG frames alongside raw recordings")
-    parser.add_argument("--no-save-video", action="store_true", help="Record PNGs with metadata without encoding video")
+    parser.add_argument("--frames-dir", type=Path, default=Path("frames"), help="Folder for the sonar's JPEG frames saved while raw recording is active; default: frames")
+    parser.add_argument("--no-save-frames", action="store_true", help="Disable saving JPEG frames alongside raw recordings")
+    parser.add_argument("--no-save-video", action="store_true", help="Record JPEG frames with metadata without encoding video")
     parser.add_argument("--record-video", type=Path, default=Path("sonar.mp4"), help="Output path for the START REC button; default: sonar.mp4")
     parser.add_argument("--record-echogram", type=Path, default=Path("echogram.png"), help="Base PNG path for accumulated echogram columns; default: echogram.png")
     parser.add_argument("--video-fps", type=float, default=20.0, help="FPS to write into recorded video; default: 20")
@@ -492,7 +497,7 @@ def main() -> int:
     parser.add_argument("--paths-confirmed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--autosave-raw", action="store_true", help="Automatically record raw footage in rolling segments")
     parser.add_argument("--autosave-echogram", action="store_true", help="Automatically save accumulated echogram columns as rolling PNG images")
-    parser.add_argument("--autosave-minutes", type=float, default=10.0, help="Autosave segment length in minutes; default: 10")
+    parser.add_argument("--autosave-minutes", type=float, default=5.0, help="Autosave segment length in minutes; default: 5")
     parser.add_argument("--log-other-packets", action="store_true", help="Log non-image UDP packets for reverse engineering")
     parser.add_argument("--other-packets-dir", type=Path, default=Path("other_packets"), help="Folder for --log-other-packets CSV output")
     parser.add_argument("--udp-port", type=int, default=None, help="Optional UDP port filter")
@@ -1477,6 +1482,7 @@ def main() -> int:
         if sonar_outcome is not None:
             notice = {
                 "disabled_confirmed": "Sonar disabled; image stream stopped",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "enable_failed": (
                     "Warning: sonar failed to enable after repeated attempts"
                 ),
@@ -1642,7 +1648,7 @@ def main() -> int:
         if result is None:
             return
 
-        frame_id, img, prejpg = result
+        frame_id, img, prejpg, jpg = result
         captured_at = float(getattr(pkt, "time", time.time()))
         last_frame_time = time.time()
         raw_view_img, raw_record_frame = prepare_raw_view_and_record_frame(img)
@@ -1656,13 +1662,16 @@ def main() -> int:
                 report_recording_error(recording_error)
             if recording.png_enabled and recording.active:
                 try:
-                    save_decoded_frame(
-                        args.frames_dir, frame_id, raw_view_img, prejpg,
-                        img.shape, capture_time=captured_at,
+                    save_frame_file(
+                        frames_segment_dir(args.frames_dir, recording.clip_index),
+                        frame_id, jpg, prejpg, capture_time=captured_at,
                         temperature_c=latest_temperature_c,
+                        tilt_degrees=latest_tilt_raw_deg,
+                        roll_degrees=latest_roll_raw_deg,
+                        requested_range=getattr(control, "requested_range", None),
                     )
                     polar_frames_saved += 1
-                except (OSError, RuntimeError, cv2.error) as exc:
+                except (OSError, ValueError) as exc:
                     recording.png_enabled = False
                     if not recording.video_enabled:
                         recording.requested = False
@@ -1670,7 +1679,7 @@ def main() -> int:
                         error = recording.finish()
                         if error:
                             report_recording_error(error)
-                    message = f"PNG and metadata recording disabled: {exc}"
+                    message = f"JPEG frame recording disabled: {exc}"
                     report_recording_error(message)
         if args.save:
             out = args.save / f"frame_{frame_id:06d}.jpg"
@@ -1711,6 +1720,7 @@ def main() -> int:
             notice = {
                 "stream_detected": "Sonar image stream detected",
                 "enabled_confirmed": "Sonar enabled; image stream confirmed",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "disable_failed": (
                     "Warning: sonar failed to disable after repeated attempts; "
                     "the GLS10 continued sending images"

@@ -44,6 +44,18 @@ def video_clip_path(base_path: Path, clip_index: int) -> Path:
     return base_path.with_name(f"{base_path.stem}_{clip_index:03d}{suffix}")
 
 
+def frames_segment_dir(base_dir: Path, clip_index: int) -> Path:
+    """Return the JPEG frame folder for a recording clip.
+
+    Each clip gets its own folder, named like its video, so that a long
+    autosave session does not pile every frame into one directory. File
+    creation slows sharply in very large folders on exFAT/FAT drives.
+    """
+    if clip_index <= 1:
+        return base_dir
+    return base_dir.with_name(f"{base_dir.name}_{clip_index:03d}")
+
+
 def echogram_image_path(base_path: Path, image_index: int) -> Path:
     """Return a PNG path for one accumulated echogram image."""
     png_path = base_path.with_suffix(".png")
@@ -125,7 +137,7 @@ class RecordingState:
     @recording_locked
     def start(self, frame_size: Tuple[int, int], started_at: Optional[float] = None) -> None:
         if not self.video_enabled and not self.png_enabled:
-            raise ValueError("Select video, PNGs with metadata, or both")
+            raise ValueError("Select video, JPEG frames with metadata, or both")
         self.clip_index += 1
         self.active_path = unique_file(video_clip_path(self.base_path, self.clip_index))
         self.frame_size = frame_size
@@ -141,7 +153,7 @@ class RecordingState:
         self.active = True
         print(
             f"Recording {self.label} to {self.active_path}"
-            if self.video_enabled else f"Recording {self.label} as PNGs with metadata"
+            if self.video_enabled else f"Recording {self.label} as JPEG frames with metadata"
         )
 
     @recording_locked
@@ -210,12 +222,12 @@ class RecordingState:
             if self.active_path is not None:
                 make_user_editable(self.active_path)
         self.writer_path = None
-        print(f"Video saved: {self.active_path}" if video_was_active else "PNG recording finished")
+        print(f"Video saved: {self.active_path}" if video_was_active else "JPEG frame recording finished")
 
     @recording_locked
     def set_formats(self, video: bool, png: bool) -> None:
         if type(video) is not bool or type(png) is not bool or not (video or png):
-            raise ValueError("Select video, PNGs with metadata, or both")
+            raise ValueError("Select video, JPEG frames with metadata, or both")
         if self.active or self.requested or self.auto_segment_seconds is not None:
             raise ValueError("Stop sonar recording and autosave before changing formats")
         self.video_enabled, self.png_enabled = video, png

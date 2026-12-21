@@ -12,11 +12,14 @@ Assumption, based on the captures/scripts in this conversation:
       padding until the JPEG starts
 
 This script works on:
-  1) A single JPG plus its .prejpg.bin,
-  2) A directory of frame_XXXXXX.jpg files with matching frame_XXXXXX.prejpg.bin files, or
-  3) A saved live-viewer frame_XXXXXX_raw_rotated.png plus frame_XXXXXX_theta.csv.
+  1) A frame_XXXXXX.jpg recorded by OpenScope, which carries its own metadata,
+  2) A single JPG plus its .prejpg.bin,
+  3) A directory of frame_XXXXXX.jpg files of either kind, or
+  4) A frame_XXXXXX_raw_rotated.png plus frame_XXXXXX_theta.csv, as recorded
+     by OpenScope 0.1.0.
 
 Example:
+  python warp_polar_to_xy.py recordings/frames_2026-12-18_145306/frame_000123.jpg --out frame_000123_xy.png
   python warp_polar_to_xy.py sonar_out/frame_000123.jpg --pre sonar_out/frame_000123.prejpg.bin --out frame_000123_xy.png
 
 Batch:
@@ -42,6 +45,11 @@ from typing import Iterable, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+try:
+    from live_viewer.frame_file import read_frame_file
+except ImportError:  # run as a standalone script from this folder
+    from frame_file import read_frame_file
 
 
 ColorStop = Tuple[float, Tuple[int, int, int]]
@@ -95,8 +103,14 @@ COLOR_SCHEMES: dict[str, Tuple[ColorStop, ...]] = {
 
 
 def read_theta_table(prejpg_path: Path, n_theta: int, offset: int = 68) -> np.ndarray:
-    """Read n_theta little-endian float32 theta values from the pre-JPEG block."""
+    """Read n_theta little-endian float32 theta values from the pre-JPEG block.
+
+    ``prejpg_path`` is a .prejpg.bin file or an OpenScope frame JPEG.
+    """
     data = prejpg_path.read_bytes()
+    frame = read_frame_file(data)
+    if frame is not None:
+        data = frame.prejpg
     need = offset + n_theta * 4
     if len(data) < need:
         raise ValueError(f"{prejpg_path} is too short for {n_theta} theta floats at offset {offset}")
@@ -475,11 +489,14 @@ def iter_jobs(input_path: Path, pre: Optional[Path], out: Path) -> Iterable[Tupl
         out.mkdir(parents=True, exist_ok=True)
         for jpg in sorted(input_path.glob("*.jpg")):
             prejpg = default_pre_for_jpg(jpg)
-            if prejpg.exists():
-                yield jpg, prejpg, out / f"{jpg.stem}_xy.png"
+            if not prejpg.exists():
+                prejpg = jpg  # OpenScope frame files carry the block themselves
+            yield jpg, prejpg, out / f"{jpg.stem}_xy.png"
     else:
         if pre is None:
             pre = default_pre_for_jpg(input_path)
+            if not pre.exists():
+                pre = input_path
         if out.suffix.lower() not in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
             out.mkdir(parents=True, exist_ok=True)
             out_file = out / f"{input_path.stem}_xy.png"
@@ -535,9 +552,9 @@ def make_contact_sheet(paths: list[Path], out_path: Path, thumb_w: int = 240, co
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Warp extracted sonar theta/range JPEGs into X/Y fan images.")
-    ap.add_argument("input", type=Path, help="frame.jpg, frame_XXXXXX_raw_rotated.png, or a matching frame directory")
-    ap.add_argument("--pre", type=Path, default=None, help="matching .prejpg.bin for single-image mode")
-    ap.add_argument("--theta-csv", type=Path, default=None, help="matching frame_XXXXXX_theta.csv for saved live-viewer PNGs")
+    ap.add_argument("input", type=Path, help="frame.jpg, frame_XXXXXX_raw_rotated.png, or a frame directory")
+    ap.add_argument("--pre", type=Path, default=None, help="matching .prejpg.bin for single-image mode; not needed for OpenScope frame JPEGs")
+    ap.add_argument("--theta-csv", type=Path, default=None, help="matching frame_XXXXXX_theta.csv for PNGs saved by OpenScope 0.1.0")
     ap.add_argument("--input-rotated-ccw", action="store_true", help="accepted for compatibility; rotated raw PNGs are handled directly")
     ap.add_argument("--out", type=Path, default=Path("xy_out"), help="output PNG path, or output directory for batch mode")
     ap.add_argument("--width", type=int, default=900, help="output image width")
