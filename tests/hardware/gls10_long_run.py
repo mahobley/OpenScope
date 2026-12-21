@@ -147,7 +147,7 @@ def main():
          "--port", "0", "--viewer-port", "0", "--auth-token", TOKEN,
          "--recordings-root", str(recordings)],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        start_new_session=True)
+        stdin=subprocess.DEVNULL, process_group=0)
     threading.Thread(target=capture, args=(controller,), daemon=True).start()
 
     origin = viewer = None

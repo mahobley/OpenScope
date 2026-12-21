@@ -505,7 +505,7 @@ def run_stage():
     ]
     controller = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True,
-                                  start_new_session=True)
+                                  stdin=subprocess.DEVNULL, process_group=0)
     reader = threading.Thread(target=capture, args=(controller,), daemon=True)
     reader.start()
     origin = None
