@@ -13,9 +13,9 @@ and can look up historical sidecars in another directory.
   individual failures while continuing through mixed recording folders.
 
 - Restore the user's range after the GLS10 loses power or reconnects. A
-  power-cycled GLS10 restarts at its own default range (60 ft on the bench
-  unit) while OpenScope kept showing the range the user had chosen; each new
-  GLS10 session is now sent the most recently requested range.
+  power-cycled GLS10 restarts at a range it stored earlier, not necessarily
+  the latest one, while OpenScope kept showing the range the user had chosen;
+  each new GLS10 session is now sent the most recently requested range.
 - Fix range changes being ignored for a whole session when the range command
   ID carried past the session base's low byte (about one session in five).
 - Start the sonar enable/disable retry and confirmation timers only once the

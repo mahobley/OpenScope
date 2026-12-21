@@ -145,8 +145,9 @@ class EmulatorRuntime:
         tuple[SonarDispatch, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_requests: queue.Queue[SonarDispatch] = field(default_factory=queue.Queue)
-    # Newest range the viewer asked for. A power-cycled GLS10 restarts at its
-    # own default, so every new TCP 50224 session is told this range again.
+    # Newest range the viewer asked for. A power-cycled GLS10 restarts at a
+    # range it stored earlier, not necessarily the latest one, so every new
+    # TCP 50224 session is told this range again.
     requested_range: str | int | None = None
 
 
