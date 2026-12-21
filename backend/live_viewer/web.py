@@ -127,7 +127,10 @@ class BrowserViewerState:
 
     def snapshot(self) -> tuple[bytes | None, dict[str, Any]]:
         with self._lock:
-            return self._jpeg, dict(self._status)
+            status = dict(self._status)
+            if "record_frames_enabled" in status:
+                status["record_png_enabled"] = status["record_frames_enabled"]  # 0.1 clients
+            return self._jpeg, status
 
     def update_status(self, **status: Any) -> None:
         with self._lock:

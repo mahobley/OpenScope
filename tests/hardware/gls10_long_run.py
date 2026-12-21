@@ -9,6 +9,7 @@ import argparse
 import collections
 import csv
 import json
+import math
 from pathlib import Path
 import queue
 import secrets
@@ -80,33 +81,61 @@ def recorded_files(root):
     for path in root.rglob("*"):
         try:
             if path.is_file():
-                counts[path.suffix.lower() or "(none)"] += 1
-                sizes[path.suffix.lower() or "(none)"] += path.stat().st_size
+                kind = ".inprogress" if ".inprogress." in path.name else path.suffix.lower() or "(none)"
+                counts[kind] += 1
+                sizes[kind] += path.stat().st_size
         except OSError:
             pass
     return counts, sizes
+
+
+def run_failures(*, ranges, stalls, sizes, save_frames, exit_code, tracebacks, recording_error):
+    failures = []
+    if stalls:
+        failures.append("stream stalled")
+    if any(row["outcome"] != "pass" for row in ranges):
+        failures.append("unconfirmed range change")
+    if exit_code != 0 or tracebacks:
+        failures.append("engine error")
+    if recording_error:
+        failures.append(str(recording_error))
+    if not any(sizes[ext] for ext in (".mp4", ".avi", ".mkv", ".m4v")):
+        failures.append("missing video")
+    if not sizes[".png"]:
+        failures.append("missing echogram")
+    if save_frames and not sizes[".jpg"]:
+        failures.append("missing JPEG frames")
+    return failures
 
 
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="OpenScope checkout to run")
+    parser.add_argument("--commit", required=True, help="full Git SHA of the candidate under test")
     parser.add_argument("--output", type=Path, required=True, help="folder for recordings and logs")
     parser.add_argument("--interface", required=True)
     parser.add_argument("--hours", type=float, default=4)
     parser.add_argument("--range-minutes", type=float, default=20)
-    parser.add_argument("--autosave-minutes", type=float, default=15)
+    parser.add_argument("--autosave-minutes", type=float, default=5)
     parser.add_argument("--no-frames", action="store_true", help="do not save per-frame JPEGs")
     parser.add_argument("--hardware-ready", action="store_true")
     args = parser.parse_args()
     if not args.hardware_ready:
         parser.error("Physical testing requires --hardware-ready")
+    if not all(math.isfinite(x) and x > 0 for x in (args.hours, args.range_minutes, args.autosave_minutes)):
+        parser.error("Run duration and intervals must be finite and positive")
     root = args.source.resolve()
+    git = ["git", "-C", str(root)]
+    commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    if commit != args.commit or subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=no"]):
+        parser.error(f"Use a clean checkout of {args.commit}; found {commit}")
     OUT = args.output.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
     recordings = OUT / "recordings"
-    recordings.mkdir(exist_ok=True)
-    commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    if any(OUT.iterdir()):
+        parser.error("Use an empty output directory for each run")
+    recordings.mkdir()
     event("run_start", commit=commit, hours=args.hours, range_minutes=args.range_minutes,
           autosave_minutes=args.autosave_minutes, save_frames=not args.no_frames,
           interface=args.interface)
@@ -126,6 +155,7 @@ def main():
     status = "completed"
     stalls, ranges, poll_errors = [], [], 0
     last = {}
+    pending = None
     try:
         origin = f"http://127.0.0.1:{READY.get(timeout=20)}"
         api(origin, "/api/session/start", dict(
@@ -164,7 +194,6 @@ def main():
         frame_id, frame_at = last.get("frame_id"), time.monotonic()
         frames_changed = 0
         stall_from = None
-        pending = None  # (target, requested_at, previous_range, since_50227)
 
         with (OUT / "samples.csv").open("a", newline="") as samples:
             writer = csv.writer(samples)
@@ -179,9 +208,16 @@ def main():
                     poll_errors += 1
                     view = {}
                     controller_state()
+                if stall_from is None and now - frame_at > STALL_SECONDS:
+                    stall_from = frame_at
+                    note(f"STALL: no new frame for {STALL_SECONDS} s")
+                    event("stall_start", streaming=view.get("streaming"), notice=view.get("notice"),
+                          seconds_since_50227_init=round(now - INIT_50227[-1], 1) if INIT_50227 else None)
                 if view:
                     last = view
-                    if view.get("frame_id") != frame_id:
+                    if view.get("recording_error"):
+                        raise RuntimeError(view["recording_error"])
+                    if view.get("frame_id") is not None and view["frame_id"] != frame_id:
                         frame_id, frame_at = view.get("frame_id"), now
                         frames_changed += 1
                         if stall_from is not None:
@@ -190,11 +226,6 @@ def main():
                             note(f"stream resumed after {length} s without a new frame")
                             event("stall_end", seconds=length)
                             stall_from = None
-                    elif stall_from is None and now - frame_at > STALL_SECONDS:
-                        stall_from = frame_at
-                        note(f"STALL: no new frame for {STALL_SECONDS} s (streaming={view.get('streaming')})")
-                        event("stall_start", streaming=view.get("streaming"), notice=view.get("notice"),
-                              seconds_since_50227_init=round(now - INIT_50227[-1], 1) if INIT_50227 else None)
 
                     if pending:
                         target, asked, previous, since_init = pending
@@ -282,9 +313,20 @@ def main():
         time.sleep(1)
         counts, sizes = recorded_files(recordings)
         gaps = [round(b - a, 1) for a, b in zip(INIT_50227, INIT_50227[1:])]
+        if pending:
+            ranges.append(dict(target=pending[0], previous=pending[2], outcome="unfinished"))
+        failures = run_failures(
+            ranges=ranges, stalls=stalls, sizes=sizes, save_frames=not args.no_frames,
+            exit_code=exit_code, tracebacks=COUNTS["tracebacks"], recording_error=last.get("recording_error"),
+        )
+        if counts[".inprogress"] or counts[".part"]:
+            failures.append("unfinalized recording files")
+        if status == "completed" and (failures or cleanup != "clean"):
+            status = "failed"
         passed = sum(r["outcome"] == "pass" for r in ranges)
         body = [
             f"Status: {status}",
+            *(f"Failure: {reason}" for reason in failures),
             f"Session length: {held / 60:.1f} min of {args.hours * 60:.0f} planned",
             f"Stream stalls (> {STALL_SECONDS} s without a new frame): {len(stalls)}"
             + (f"; lengths s: {stalls}" if stalls else ""),
@@ -307,7 +349,7 @@ def main():
         (OUT / "summary.txt").write_text("\n".join(body) + "\n")
         event("run_end", status=status, minutes=round(held / 60, 1), stalls=stalls,
               ranges_passed=passed, ranges_requested=len(ranges), tcp50227_inits=len(INIT_50227),
-              cleanup=cleanup)
+              cleanup=cleanup, failures=failures)
         note("finished; " + "; ".join(body[:4]))
     return 0 if status == "completed" and cleanup == "clean" else 1
 

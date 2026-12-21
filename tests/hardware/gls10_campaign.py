@@ -20,7 +20,6 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
-QUALIFIED_COMMIT = "d754a0af70dfd18e5e2b28385b99ce9d5855d45b"
 # The viewer retries a pending Disable every second, but the GLS10 takes about
 # 5-8 s to stop streaming, so a few retries per Disable are expected. Only a
 # request that uses every retry is reported as unexpected: the first send is
@@ -37,7 +36,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 RANGES = ("min", 7, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70,
           75, 80, 90, 100, 110, 120, 135, 150, 175, 200)
 STATUS_KEYS = ("streaming", "sonar_enabled", "sonar_pending", "sonar_transition",
-               "range", "range_requested", "range_pending", "range_change_failed", "notice", "frame_sequence")
+               "range", "range_requested", "range_pending", "range_change_failed", "notice", "frame_sequence", "frame_id")
 TOKEN = secrets.token_urlsafe()
 READY = queue.Queue(maxsize=1)
 HTTP = build_opener(ProxyHandler({}))
@@ -237,7 +236,7 @@ class Trial:
         def completed(view):
             if view.get("sonar_transition") == "confirmed":
                 if (view.get("sonar_enabled") is enabled and view.get("streaming") is enabled
-                        and (not enabled or view.get("frame_sequence", 0) > previous.get("frame_sequence", 0))):
+                        and (not enabled or view.get("frame_id") not in (None, previous.get("frame_id")))):
                     return "pass"
             if (view.get("sonar_transition") == "failed" and
                     (view.get("sonar_pending") is None and
@@ -400,20 +399,19 @@ class Trial:
         if self.slot in STAGE_TOTALS and not STOP.is_set():
             start = time.monotonic()
             self.limit = max(self.limit, start + 310)
-            sequence = state.get("frame_sequence", 0)
+            frame_id = state.get("frame_id")
             last_frame_at = start
 
             def sustained(view):
-                nonlocal sequence, last_frame_at
-                current = view.get("frame_sequence", 0)
+                nonlocal frame_id, last_frame_at
+                current = view.get("frame_id")
                 now = time.monotonic()
-                if current > sequence:
-                    last_frame_at = now
-                if not view.get("streaming") or current < sequence or now - last_frame_at > 5:
+                if not view.get("streaming") or now - last_frame_at > 5:
                     return "fail"
-                sequence = current
-                if time.monotonic() - start >= 300 and current > state.get("frame_sequence", 0):
-                    return "pass"
+                if current is not None and current != frame_id:
+                    frame_id, last_frame_at = current, now
+                    if now - start >= 300:
+                        return "pass"
                 return None
 
             result, latest = self.wait_for(sustained, 305, "sustained_stream")
@@ -569,6 +567,7 @@ def main():
     global ROOT, DIRECTORY, OUTPUT, TARGET, INTERFACE, GAP
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path.cwd())
+    parser.add_argument("--commit", required=True, help="full Git SHA of the candidate under test")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--interface", required=True)
     selection = parser.add_mutually_exclusive_group()
@@ -587,8 +586,8 @@ def main():
     TARGET = 1 if args.one else STAGE_TOTALS[args.stage-1]
     INTERFACE, GAP = args.interface, args.gap
     commit = git("rev-parse", "HEAD")
-    if commit != QUALIFIED_COMMIT or git("status", "--porcelain", "--untracked-files=no"):
-        parser.error(f"Use a clean checkout of {QUALIFIED_COMMIT}; found {commit}")
+    if commit != args.commit or git("status", "--porcelain", "--untracked-files=no"):
+        parser.error(f"Use a clean checkout of {args.commit}; found {commit}")
     if not re.fullmatch(r"[A-Za-z0-9_.:-]+", INTERFACE) or INTERFACE == "lo" or not Path(f"/sys/class/net/{INTERFACE}").exists():
         parser.error("Provide an existing dedicated Raspberry Pi Ethernet interface")
     DIRECTORY.mkdir(parents=True, exist_ok=True)

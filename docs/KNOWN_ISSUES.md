@@ -1,25 +1,22 @@
 # Known issues and tested platforms
 
-Packaged apps have been tested with sonar hardware on Apple Silicon Macs,
+The 0.1.0 packaged apps have been tested with sonar hardware on Apple Silicon Macs,
 Windows x64, and Linux x64, including the DEB and AppImage. Intel Macs have not
 been tested. Minimum OS versions and a broader device/firmware compatibility
 matrix remain unqualified. Linux source operation additionally requires libpcap.
 
-## Sonar disable is intermittent
+## Range and Disable in 0.2.0
 
-The **Disable sonar** control sometimes does not work. A UI state change does
-not prove that the transducer stopped transmitting. Confirm the device response;
-if it continues, stop the session and follow the hardware manufacturer's
-instructions to stop or power down the sonar. Record the steps and diagnostics
-when reporting this issue.
+The 0.1.0 beta could ignore range changes for an entire session or fail to
+disable sonar. Version 0.2.0 fixes the range command ID wrap and limits
+queued retries to the confirmation window. Some session values still need
+hardware verification. See [protocol details](PROTOCOL.md#sonar-enabledisable)
+and [validation](VALIDATION.md).
 
-## Range changes can require a restart
-
-Sometimes a restart is needed before range can be controlled. Stop recording
-first so files can be finalized, stop the session, then quit and relaunch
-OpenScope and retry. The precise restart needed for each failure has not been
-characterized; if relaunching the app does not help, follow the hardware
-manufacturer's restart procedure. Report which restart restored control.
+Confirm range changes on the display. If a change fails, stop recording,
+restart the session and save diagnostics. Check the device after **Disable
+sonar**. A stopped display alone cannot establish that transmission stopped.
+If transmission continues, follow the manufacturer's shutdown instructions.
 
 ## Packaging and privileges
 

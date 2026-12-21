@@ -36,35 +36,24 @@ environment overhead beyond the installed dependencies. Autosave and
 recording stay off. Log size depends on firmware and retries. Check actual
 usage after stage 1. Optional PCAPs are additional and should be short.
 
-Use the pinned upstream build in its own checkout. The runner remains in the
-workspace that contains this guide. If that workspace is on another machine,
-copy `gls10_campaign.py` to the Pi first and set RUNNER to the copied path.
+Use a dedicated checkout of the candidate. Obtain its full commit SHA from
+the reviewed branch or release tag and set `CANDIDATE` to that SHA. Fetch
+the candidate first if it is missing from the Pi. Both runners compare the
+supplied SHA with HEAD and reject tracked changes. Keep this SHA fixed for
+the campaign. A new candidate needs its own results directory.
 
 ```bash
-RUNNER="$HOME/OpenScope/tests/hardware/gls10_campaign.py"
 SRC="$HOME/OpenScope-gls10-qualification"
-RESULTS="$SRC/testing_results/pi-d754a0a-campaign"
-git clone --branch fix/range-command-id-byte-wrap --single-branch \
-  https://github.com/mahobley/OpenScope.git "$SRC"
 cd "$SRC"
-git switch --detach d754a0af70dfd18e5e2b28385b99ce9d5855d45b
+git switch --detach "${CANDIDATE:?Set CANDIDATE to the reviewed full SHA}"
 git status -sb
-git log -3 --oneline
-git status --porcelain --untracked-files=no
-uname -m
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt pytest
-.venv/bin/python -m pytest -q backend/tests/test_interfaces.py
 .venv/bin/python -m pytest -q backend/tests
-.venv/bin/python "$RUNNER" --help
+.venv/bin/python tests/hardware/gls10_campaign.py --help
 ```
 
-Expect commit `d754a0a`, no tracked changes, and zero pytest failures. The
-commit must be on the GitHub branch before you clone. If it is rewritten
-before pushing, update `QUALIFIED_COMMIT` in `gls10_campaign.py` and the
-hash and results path above to match. Review
-the results before the hardware launch. The runner checks the pinned commit
-and tracked working tree again at each launch.
+Review the test results before launching the hardware run.
 
 ## After lab approval
 
@@ -73,13 +62,13 @@ On the Pi, start `tmux new -s gls10` and run the following inside it. Replace
 directory, runner, and gap for all four stages.
 
 ```bash
-RUNNER="$HOME/OpenScope/tests/hardware/gls10_campaign.py"
 SRC="$HOME/OpenScope-gls10-qualification"
-RESULTS="$SRC/testing_results/pi-d754a0a-campaign"
+RUNNER="$SRC/tests/hardware/gls10_campaign.py"
+RESULTS="$SRC/testing_results/pi-${CANDIDATE:?Set the same reviewed SHA}-campaign"
 IFACE=eth0
 mkdir -p "$RESULTS"
 sudo -v
-"$SRC/.venv/bin/python" "$RUNNER" --source "$SRC" --results "$RESULTS" \
+"$SRC/.venv/bin/python" "$RUNNER" --source "$SRC" --commit "$CANDIDATE" --results "$RESULTS" \
   --interface "$IFACE" --stage 1 --hardware-ready
 ```
 
@@ -90,7 +79,7 @@ reviewing the preceding stage.
 ```bash
 STAGE=2
 sudo -v
-"$SRC/.venv/bin/python" "$RUNNER" --source "$SRC" --results "$RESULTS" \
+"$SRC/.venv/bin/python" "$RUNNER" --source "$SRC" --commit "$CANDIDATE" --results "$RESULTS" \
   --interface "$IFACE" --stage "$STAGE" --hardware-ready
 ```
 
@@ -202,3 +191,26 @@ identify a hardware safety concern. Keep a dated investigation entry for
 each failure or Disable that used all its retries, including classification, repro steps,
 root cause evidence, proposed fix and verification. Hand off the summary
 with any missing coverage and unresolved issues even if all 500 trials finish.
+
+## Long recording test
+
+After the same hardware approval and setup, use a fresh output folder on a
+drive with room for video, echograms and JPEGs. Set `OUT` to that folder.
+This test runs for four hours by default, changes range every 20 minutes,
+and starts a new clip every five minutes. Use `--no-frames` for a separate
+video and echogram run.
+
+```bash
+sudo -v
+"$SRC/.venv/bin/python" "$SRC/tests/hardware/gls10_long_run.py" \
+  --source "$SRC" --commit "$CANDIDATE" --interface "$IFACE" \
+  --output "${OUT:?Choose an empty recording directory}" --hardware-ready
+```
+
+Keep `summary.txt`, `events.jsonl`, `samples.csv` and the controller log.
+A passing run requires clean shutdown and network restoration, zero engine
+errors or tracebacks, no stalls over five seconds, confirmation of all
+requested ranges, and nonempty video, echogram and requested JPEG output.
+Check the number of range requests and clips against the intended schedule.
+Inspect a frame from each clip with the [offline converter](../../backend/README.md#offline-conversion).
+A short run without a scheduled range change provides no range evidence.

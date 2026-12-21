@@ -22,7 +22,7 @@ def test_latest_display_frame_replaces_only_unconsumed_frames():
 
 
 @pytest.mark.parametrize("hide_display", [False, True])
-@pytest.mark.parametrize("format", ["both", "video", "png"])
+@pytest.mark.parametrize("format", ["both", "video", "frames"])
 @pytest.mark.parametrize("shutdown", ["keyboard", "sigterm"])
 def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypatch, tmp_path, hide_display, format, shutdown):
     from live_viewer import live_viewer as viewer
@@ -81,7 +81,7 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
         def __init__(self, *_args):
             self.state = ObservedState()
             browsers.append(self)
-            # Change the display radically; raw PNGs must remain unchanged.
+            # Change the display radically; recorded frames must remain unchanged.
             self.state.actions.put({"type": "set_gain", "value": 0})
             if hide_display:
                 self.state.actions.put({"type": "toggle_display"})
@@ -153,7 +153,7 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
     monkeypatch.setattr("sys.argv", [
         "viewer", "--iface", "fake", "--web-only",
         *([] if hide_display else ["--no-echogram"]),
-        *(["--no-save-video"] if format == "png" else []),
+        *(["--no-save-video"] if format == "frames" else []),
         *(["--no-save-frames"] if format == "video" else []),
         "--no-save-prompt", "--paths-confirmed", "--autosave-raw",
         "--save-root", str(tmp_path), "--ready-file", str(ready),
@@ -169,7 +169,7 @@ def test_capture_saves_original_polar_frames_while_rendering_is_blocked(monkeypa
         assert saved_frame.frame_id == frame_id
         assert saved_frame.capture_time == 1700000000.0 + frame_id
         assert [item.name for item in path.parent.iterdir() if item.suffix != ".jpg"] == []
-    if format == "png":
+    if format == "frames":
         assert not writers
     else:
         assert writers and all(writer.released for writer in writers)

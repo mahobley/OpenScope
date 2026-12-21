@@ -10,8 +10,8 @@ from browser_controller import ControllerState, desktop_owner_alive
 from live_viewer.recording import EchogramImageRecordingState, RecordingState
 
 
-@pytest.mark.parametrize("video,png", [(True, False), (False, True), (True, True)])
-def test_recording_formats_control_encoder_and_png_only_lifecycle(tmp_path, monkeypatch, video, png):
+@pytest.mark.parametrize("video,frames", [(True, False), (False, True), (True, True)])
+def test_recording_formats_control_encoder_and_frames_only_lifecycle(tmp_path, monkeypatch, video, frames):
     writes = []
     class Writer:
         def write(self, frame):
@@ -24,13 +24,13 @@ def test_recording_formats_control_encoder_and_png_only_lifecycle(tmp_path, monk
         return Writer()
     monkeypatch.setattr("live_viewer.recording.make_video_writer", open_writer)
     state = RecordingState(tmp_path / "sonar.mp4", 20, "sonar")
-    state.set_formats(video, png)
+    state.set_formats(video, frames)
     state.toggle_requested()
     assert state.record(np.zeros((2, 3, 3), np.uint8)) is None
     assert state.active
     assert state.elapsed_seconds() is not None
     assert bool(opened) is video
-    assert state.png_enabled is png
+    assert state.frames_enabled is frames
     with pytest.raises(ValueError, match="Stop sonar"):
         state.set_formats(True, True)
     state.toggle_requested()

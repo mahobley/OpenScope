@@ -1,5 +1,26 @@
 # Release validation
 
+## 0.2.0 source candidate — 2026-12-21
+
+Local checks on macOS Apple Silicon used Python 3.12 and the pinned backend
+requirements. The backend passed 245 tests with one Windows-only skip.
+All 52 desktop tests passed on Node 26 with the lockfile dependencies.
+The backend lifecycle smoke check passed authenticated startup, preferences,
+restart and shutdown.
+
+The 0.1.0 writer produced a synthetic 511-by-512 recording with the original
+PNG, text summary and angle CSV. The new converter discovered those files
+automatically and produced a byte-identical 900-by-900 fan PNG compared
+with the 0.1.0 converter in the same environment. Tests also cover mixed
+folders, external metadata, damaged frames and queued retry expiry.
+
+The previous package results below apply to 0.1.0. Windows and Linux CI,
+packaged builds, real recordings and live GLS10 checks remain outstanding
+for 0.2.0. Record the full candidate SHA and the observed base bytes for
+the [hardware campaign](../tests/hardware/README.md). Low-byte wrapping
+for state words at `0xf4–0xff` and additional range words at `0xfc–0xff`
+remains unverified on hardware for this candidate.
+
 ## Packaged hardware testing — 2026-10-15
 
 The maintainer confirms all offered packages have now been tested with sonar

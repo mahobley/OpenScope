@@ -2101,3 +2101,51 @@ def test_engine_reaches_integrated_viewer_launch(monkeypatch, frozen):
         assert command[0] == "/bundle/SonarHeadUnitViewer"
     else:
         assert str(emulator.VIEWER_SCRIPT) in command
+
+
+def test_queued_retries_share_the_original_confirmation_deadline(monkeypatch):
+    from unittest.mock import Mock
+
+    now = [10.0]
+    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
+    control = EmulatorControlClient(15)
+    control._socket.close()
+    sock = control._socket = Mock()
+    sock.recvfrom.side_effect = [(reply, None) for reply in (
+        b"QUEUED", b"SENT", b"QUEUED", b"SENT", b"QUEUED", b"QUEUED", b"EXPIRED")]
+    control.observe_sonar_frame()
+    assert control.set_sonar_enabled(False)
+    for second in (11.0, 12.0, 13.0, 14.0, 15.0):
+        now[0] = second
+        assert control.observe_sonar_frame() is None
+    now[0] = 16.0
+    assert control.observe_sonar_frame() == "disable_failed"
+    assert control.pending_sonar_enabled is None
+    assert [call.args[0] for call in sock.sendto.call_args_list] == [
+        b"sonar:disable", b"sonar:status", b"sonar:retry-disable:16.0",
+        b"sonar:status", b"sonar:retry-disable:16.0", b"sonar:status", b"sonar:status",
+    ]
+
+
+def test_emulator_does_not_extend_retry_lifetime(monkeypatch):
+    from unittest.mock import Mock
+
+    runtime = emulator.EmulatorRuntime()
+    monkeypatch.setattr(emulator.time, "monotonic", lambda: 10.0)
+    sock = Mock()
+    address = ("127.0.0.1", 15)
+    commands = iter([b"sonar:retry-disable:9.0", b"sonar:retry-enable:12.0"])
+
+    def receive(_size):
+        command = next(commands, None)
+        if command is None:
+            runtime.stop.set()
+            raise socket.timeout
+        return command, address
+
+    sock.recvfrom.side_effect = receive
+    emulator.viewer_control_loop(runtime, sock)
+    request = runtime.sonar_requests.get_nowait()
+    assert request.enabled and request.deadline == 12.0
+    assert runtime.sonar_requests.empty()
+    assert [call.args[0] for call in sock.sendto.call_args_list] == [b"EXPIRED", b"QUEUED"]

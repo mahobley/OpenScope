@@ -119,18 +119,24 @@ class SonarStateTracker:
     def _observe_sonar_dispatch(self, now: float) -> Optional[str]:
         if self._sonar_dispatch_deadline is None:
             return None
-        if now < self._next_sonar_dispatch_poll:
+        if now < min(self._next_sonar_dispatch_poll, self._sonar_dispatch_deadline):
             return "queued"
         self._next_sonar_dispatch_poll = now + 0.25
         status = self._sonar_dispatch_status()
         if status == b"SENT":
             self._sonar_dispatch_deadline = None
-            self._sonar_request_started = now
             self._last_sonar_attempt_at = now
-            self._frame_at_sonar_request = self._last_sonar_frame_at
+            # Only the first dispatch starts the confirmation window.
+            if self._sonar_attempts == 1:
+                self._sonar_request_started = now
+                self._frame_at_sonar_request = self._last_sonar_frame_at
             return None
         if status != b"EXPIRED" and now < self._sonar_dispatch_deadline:
             return "queued"
+        if self._sonar_attempts > 1:
+            # A prior send may already have worked. Evaluate stream evidence.
+            self._sonar_dispatch_deadline = None
+            return None
         self._clear_sonar_request()
         self.sonar_transition_state = "failed"
         return "sonar_dispatch_failed"
@@ -474,6 +480,7 @@ class EmulatorControlClient(SonarStateTracker):
         self._last_range_attempt_at: Optional[float] = None
         self._pending_ranges: list[RangeValue] = []
         self._init_sonar_state()
+        self._queued_protocol = False
         self._address = ("127.0.0.1", port)
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(0.75)
@@ -533,7 +540,8 @@ class EmulatorControlClient(SonarStateTracker):
                 f"{reply.decode('ascii', 'replace')}"
             )
             return False
-        self._accept_sonar_request(enabled, queued=reply == b"QUEUED")
+        self._queued_protocol = reply == b"QUEUED"
+        self._accept_sonar_request(enabled, queued=self._queued_protocol)
         print(f"Sonar {value} request accepted; waiting for stream confirmation")
         return True
 
@@ -551,11 +559,20 @@ class EmulatorControlClient(SonarStateTracker):
         if self._socket is None:
             return False
         value = "enable" if enabled else "disable"
+        if self._queued_protocol:
+            # Both processes run on this host and share the monotonic clock.
+            # A lost UDP acknowledgement must not leave an unbounded retry.
+            deadline = self._sonar_request_started + self._sonar_request_timeout_seconds
+            value = f"retry-{value}:{deadline}"
+            self._sonar_dispatch_deadline = deadline
+            self._next_sonar_dispatch_poll = 0.0
         try:
             self._socket.sendto(f"sonar:{value}".encode("ascii"), self._address)
             reply, _ = self._socket.recvfrom(64)
         except OSError:
             return False
+        if reply != b"QUEUED":
+            self._sonar_dispatch_deadline = None
         return reply in (b"QUEUED", b"OK")
 
     def toggle_sonar(self) -> bool:

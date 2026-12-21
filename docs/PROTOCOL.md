@@ -223,6 +223,13 @@ The conservative order is state then command; enable waits for a 50224 reply or
 50 ms, while disable does not wait.  Reverse order and a 500 ms gap also passed in
 paired tests.  State-only and command-only variants have not been qualified.
 
+The viewer polls the local emulator for dispatch status. The first dispatch
+has a 15-second queue limit. Once sent, it starts a confirmation window of
+five seconds (15 for the first Enable). Each queued retry carries the original
+confirmation deadline on the shared host monotonic clock. The viewer waits
+for dispatch or expiry before retrying. The emulator checks expiry at both
+TCP writes. These deadlines apply to the local control channel only.
+
 ## Captured values versus generated format
 
 Generate values once per process and retain them for that run; do not generate a

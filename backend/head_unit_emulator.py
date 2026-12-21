@@ -1559,12 +1559,18 @@ def viewer_control_loop(
                         reply = b"EXPIRED" if last_sonar_request.expired() else b"QUEUED"
                     sock.sendto(reply, address)
                     continue
+                now = time.monotonic()
+                deadline = now + SONAR_DISPATCH_TIMEOUT_SECONDS
+                if raw_value.startswith("retry-"):
+                    raw_value, limit = raw_value[6:].split(":", 1)
+                    deadline = float(limit)
+                    if not now < deadline <= now + SONAR_DISPATCH_TIMEOUT_SECONDS:
+                        sock.sendto(b"EXPIRED", address)
+                        continue
                 enabled = {"enable": True, "disable": False}[raw_value]
                 # Keep the captured 50224-state then 50227-command ordering,
                 # but let a control click survive session startup/reconnect.
-                last_sonar_request = SonarDispatch(
-                    enabled, time.monotonic() + SONAR_DISPATCH_TIMEOUT_SECONDS
-                )
+                last_sonar_request = SonarDispatch(enabled, deadline)
                 last_sonar_address = address
                 runtime.sonar_requests.put(last_sonar_request)
                 sock.sendto(b"QUEUED", address)

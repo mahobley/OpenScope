@@ -7,6 +7,7 @@ from prepare_license_sources import fetch_source
 
 
 def main():
+    version = json.loads((ROOT / "desktop/package.json").read_text())["version"]
     load_profile()
     root = PROFILE.parent
     inputs = root / "sources"
@@ -20,7 +21,7 @@ def main():
             fetch_source(entry, inputs)
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
-    target = output / "OpenScope-0.1.0-mac-arm64-third-party-sources.zip"
+    target = output / f"OpenScope-{version}-mac-arm64-third-party-sources.zip"
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as archive:
         for directory in (inputs, root / "notices"):
             for file in sorted(directory.rglob("*")):
@@ -35,7 +36,7 @@ def main():
         for name in ("docs/BUILD.md", "docs/LICENSING.md", "docs/RELEASE_STATUS.md", "backend/requirements.txt"):
             archive.write(ROOT / name, name)
     notices = ROOT / "build/THIRD_PARTY_LICENSES"
-    with zipfile.ZipFile(output / "OpenScope-0.1.0-mac-arm64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output / f"OpenScope-{version}-mac-arm64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for file in sorted(notices.rglob("*")):
             if file.is_file():
                 archive.write(file, str(file.relative_to(notices)))

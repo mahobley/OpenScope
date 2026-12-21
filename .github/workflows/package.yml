@@ -58,6 +58,8 @@ jobs:
           & "$env:CONDA\Scripts\conda.exe" list --prefix build/native-conda --explicit | Set-Content -Encoding ascii build/conda-explicit.txt
           build/native-conda/python.exe scripts/package_windows_sources.py
           node desktop/scripts/smoke-backend.js dist/win-unpacked/resources
+      - if: runner.os == 'Linux'
+        run: node desktop/scripts/smoke-backend.js dist/linux-unpacked/resources
       - uses: actions/upload-artifact@v4
         with:
           name: OpenScope-${{ matrix.target }}-${{ matrix.architecture }}

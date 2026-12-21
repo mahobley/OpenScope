@@ -40,7 +40,7 @@ EMULATOR_IMPLEMENTATION_GUIDE_prejpg.tex
 /release_linux/
 
 # Electron dependencies
-desktop/node_modules/
+desktop/node_modules
 
 # Release docs assets and transient output
 !docs/demo.png

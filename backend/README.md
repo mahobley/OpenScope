@@ -153,10 +153,51 @@ frame.jpeg          # the sonar's JPEG, byte for byte
 frame.image_intact  # False if the image no longer matches its checksum
 ```
 
-`live_viewer/warp_polar_to_xy.py` converts these files, or a folder of them,
-to fan images. OpenScope 0.1.0 wrote a PNG, a metadata text file and a
-beam-angle CSV for each frame; those are no longer written, and the warp script
-still reads them with `--theta-csv`.
+## Offline conversion
+
+Run these commands from `backend/` with the Python requirements installed.
+The converter needs NumPy, Pillow, OpenCV and the adjacent `frame_file.py`.
+It works without the desktop app, a running viewer or a connected sonar.
+
+```bash
+python live_viewer/warp_polar_to_xy.py frame_000123.jpg --out fan.png
+python live_viewer/warp_polar_to_xy.py recordings --out fans --make-contact-sheet
+python live_viewer/warp_polar_to_xy.py recordings --metadata-dir sidecars --out fans
+python live_viewer/warp_polar_to_xy.py old_raw_rotated.png --metadata old_warp_metadata.txt --out old.png
+python live_viewer/warp_polar_to_xy.py raw.jpg --theta-csv angles.csv --out raw.png
+python live_viewer/warp_polar_to_xy.py raw.jpg --pre raw.prejpg.bin --out raw.png
+```
+
+| Input | Automatic metadata lookup |
+| --- | --- |
+| OpenScope JPEG | Embedded angle table and checksums |
+| Extracted JPEG | Matching `.prejpg.bin`, `_warp_metadata.txt` or `_theta.csv` |
+| 0.1.0 `frame_000123_raw_rotated.png` | `frame_000123_warp_metadata.txt`, `frame_000123_theta.csv` or `frame_000123.prejpg.bin` |
+
+Directory mode reads JPEGs and `*_raw_rotated.png` files in one folder.
+Use `--metadata-dir` for sidecars stored elsewhere. An explicit file
+(`--metadata`, `--theta-csv` or `--pre`) supplies angles for every selected
+image. Only share a file across frames with the same beam geometry.
+The 0.1.0 summary supplies dimensions, estimated range in meters when known,
+and the name of its sibling CSV. The CSV must contain one `theta_degrees`
+value per beam. The summary alone cannot reconstruct the angles.
+The command uses source bins by default to reproduce the historical raster.
+Use `--max-range` for an explicit distance and `--input-rotated-ccw` for
+a JPEG already rotated like a legacy PNG. Python callers can read the
+estimated range in meters from the summary alongside the angles and pixels.
+
+```python
+from pathlib import Path
+from live_viewer.warp_polar_to_xy import load_polar_frame
+
+pixels, radians, meters = load_polar_frame(Path("old_raw_rotated.png"), Path("sidecars"))
+```
+
+`meters` is `None` when no summary estimate is available.
+
+The converter checks embedded image integrity even with external angles.
+It reports missing or invalid metadata, continues with other frames, and
+returns a nonzero exit code if any input failed or no images were written.
 
 ## Layout
 
@@ -166,5 +207,4 @@ still reads them with `--theta-csv`.
 - `tests/` — release-focused automated tests.
 
 See [terminal setup](../docs/RUN_FROM_SOURCE.md), [build instructions](../docs/BUILD.md),
-and [known issues](../docs/KNOWN_ISSUES.md). Only Apple Silicon MacBooks and Linux
-have been tested; sonar disable can fail and range control can require a restart.
+and [known issues](../docs/KNOWN_ISSUES.md). See the [validation record](../docs/VALIDATION.md) for platform coverage.

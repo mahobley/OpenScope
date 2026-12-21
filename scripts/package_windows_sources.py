@@ -8,6 +8,7 @@ from prepare_license_sources import fetch_source
 
 
 def main():
+    version = json.loads((ROOT / "desktop/package.json").read_text())["version"]
     profile = load_profile()
     if sys.platform != "win32" or profile.get("kind") != "conda":
         raise ValueError("Use the prepared Windows Conda runtime")
@@ -37,7 +38,7 @@ def main():
     zeroconf, = [item for item in manifest["sources"] if item["name"] == "zeroconf"]
     fetch_source(zeroconf, python_sources)
     output = ROOT / "dist"
-    with zipfile.ZipFile(output / "OpenScope-0.1.0-win-x64-third-party-sources.zip", "w", zipfile.ZIP_STORED) as archive:
+    with zipfile.ZipFile(output / f"OpenScope-{version}-win-x64-third-party-sources.zip", "w", zipfile.ZIP_STORED) as archive:
         for directory in (build / "conda-sources", python_sources, ROOT / "scripts", ROOT / "third_party", ROOT / "docs"):
             for file in sorted(directory.rglob("*")):
                 if file.is_file() and "__pycache__" not in file.parts:
@@ -48,7 +49,7 @@ def main():
             file = checked_file(build, entry)
             archive.write(file, file.relative_to(ROOT).as_posix())
     resources = output / "win-unpacked/resources"
-    with zipfile.ZipFile(output / "OpenScope-0.1.0-win-x64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output / f"OpenScope-{version}-win-x64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for directory in (resources / "licenses", resources / "backend/THIRD_PARTY_LICENSES"):
             for file in directory.rglob("*"):
                 if file.is_file():

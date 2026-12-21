@@ -8,6 +8,7 @@ from prepare_license_sources import fetch_source
 
 
 def main():
+    version = json.loads((ROOT / "desktop/package.json").read_text())["version"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ubuntu-manifest", type=Path, required=True)
     parser.add_argument("--ubuntu-sources", type=Path, required=True)
@@ -43,7 +44,7 @@ def main():
     zeroconf, = [item for item in manifest["sources"] if item["name"] == "zeroconf"]
     fetch_source(zeroconf, python_sources)
     output = ROOT / "dist"
-    with zipfile.ZipFile(output / "OpenScope-0.1.0-linux-x64-third-party-sources.zip", "w", zipfile.ZIP_STORED) as archive:
+    with zipfile.ZipFile(output / f"OpenScope-{version}-linux-x64-third-party-sources.zip", "w", zipfile.ZIP_STORED) as archive:
         for directory in (build / "conda-sources", python_sources, ROOT / "scripts", ROOT / "third_party"):
             for file in sorted(directory.rglob("*")):
                 if file.is_file() and "__pycache__" not in file.parts:
@@ -59,7 +60,7 @@ def main():
         for file in (ROOT / "docs").glob("*.md"):
             archive.write(file, str(file.relative_to(ROOT)))
     resources = output / "linux-unpacked/resources"
-    with zipfile.ZipFile(output / "OpenScope-0.1.0-linux-x64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output / f"OpenScope-{version}-linux-x64-notices.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for directory in (resources / "licenses", resources / "backend/THIRD_PARTY_LICENSES"):
             for file in directory.rglob("*"):
                 if file.is_file():

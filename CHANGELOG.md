@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — release candidate
+
+**Breaking recording change.** Tools that expect rotated PNGs and separate
+metadata must adapt to unrotated JPEGs with embedded metadata. The
+[offline converter](backend/README.md#offline-conversion) reads both formats
+and can look up historical sidecars in another directory.
+
+- Bound queued sonar retries to the original confirmation deadline so a
+  reconnect cannot dispatch a stale retry after that deadline.
+- Validate embedded JPEG checksums during offline conversion and report
+  individual failures while continuing through mixed recording folders.
 
 - Fix range changes being ignored for a whole session when the range command
   ID carried past the session base's low byte (about one session in five).

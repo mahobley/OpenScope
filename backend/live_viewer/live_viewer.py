@@ -619,7 +619,7 @@ def main() -> int:
         label="raw footage",
         auto_segment_seconds=autosave_seconds if args.autosave_raw else None,
         video_enabled=not args.no_save_video,
-        png_enabled=save_recorded_frames,
+        frames_enabled=save_recorded_frames,
     )
     echogram_recording = EchogramImageRecordingState(
         args.record_echogram,
@@ -677,7 +677,7 @@ def main() -> int:
             recording_requested=False,
             echogram_recording=False,
             record_video_enabled=recording.video_enabled,
-            record_png_enabled=recording.png_enabled,
+            record_frames_enabled=recording.frames_enabled,
             autosave_raw=args.autosave_raw,
             autosave_echogram=args.autosave_echogram,
             autosave_minutes=args.autosave_minutes,
@@ -938,13 +938,13 @@ def main() -> int:
                 try:
                     if not isinstance(values, dict):
                         raise ValueError("Recording formats are required")
-                    recording.set_formats(values.get("video"), values.get("png"))
+                    recording.set_formats(values.get("video"), values.get("frames", values.get("png")))
                 except ValueError as exc:
                     web_viewer.state.update_status(notice=str(exc))
                     continue
                 web_viewer.state.update_status(
                     record_video_enabled=recording.video_enabled,
-                    record_png_enabled=recording.png_enabled,
+                    record_frames_enabled=recording.frames_enabled,
                     notice="Sonar recording formats applied",
                 )
             elif action_type == "toggle_recording":
@@ -1211,7 +1211,7 @@ def main() -> int:
                 args.autosave_echogram = False
                 web_viewer.state.update_status(
                     record_video_enabled=recording.video_enabled,
-                    record_png_enabled=recording.png_enabled,
+                    record_frames_enabled=recording.frames_enabled,
                     recording=recording.active,
                     recording_requested=recording.requested,
                     echogram_recording=echogram_recording.active,
@@ -1660,7 +1660,7 @@ def main() -> int:
             if recording_error is not None:
                 args.autosave_raw = False
                 report_recording_error(recording_error)
-            if recording.png_enabled and recording.active:
+            if recording.frames_enabled and recording.active:
                 try:
                     save_frame_file(
                         frames_segment_dir(args.frames_dir, recording.clip_index),
@@ -1672,7 +1672,7 @@ def main() -> int:
                     )
                     polar_frames_saved += 1
                 except (OSError, ValueError) as exc:
-                    recording.png_enabled = False
+                    recording.frames_enabled = False
                     if not recording.video_enabled:
                         recording.requested = False
                         recording.auto_segment_seconds = None
@@ -1692,7 +1692,7 @@ def main() -> int:
                 capture_fps=capture_fps,
                 polar_frames_saved=polar_frames_saved,
                 record_video_enabled=recording.video_enabled,
-                record_png_enabled=recording.png_enabled,
+                record_frames_enabled=recording.frames_enabled,
                 recording=recording.active,
                 recording_requested=recording.requested,
                 recording_started_at=recording.segment_started_at,
@@ -1872,7 +1872,7 @@ def main() -> int:
                 intensity_min=intensity_min,
                 intensity_max=intensity_max,
                 record_video_enabled=recording.video_enabled,
-                record_png_enabled=recording.png_enabled,
+                record_frames_enabled=recording.frames_enabled,
                 recording=recording.active,
                 recording_requested=recording.requested,
                 echogram_recording=echogram_recording.active,

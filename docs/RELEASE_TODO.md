@@ -1,0 +1,75 @@
+# OpenScope 0.2.0 candidate checklist
+
+Use the [release procedure](RELEASING.md) and [validation record](VALIDATION.md)
+alongside this list. Published 0.1.0 packages have separate test evidence.
+
+## 1. Qualify the candidate on the Raspberry Pi
+
+- [ ] Record the full candidate SHA. Run the [control campaign and long
+      recording test](../tests/hardware/README.md) with the same `--commit`.
+- [ ] Record session low-byte coverage for sonar state (`0xf4–0xff`) and
+      range offsets 12 and 24 (`0xfc–0xff`). Document any gaps.
+- [ ] Check five-minute rollover, repeated frame IDs, USB drive performance,
+      and confirmation after a dropped control connection.
+
+## 2. Version and recording migration
+
+- [x] Set desktop and lockfile versions to 0.2.0 and use that version in
+      source and notice archive names.
+- [x] Describe the breaking recording change in the changelog.
+- [ ] Compare a real 0.1.0 recording with its historical fan output and
+      inspect a new JPEG and its conversion.
+
+## 3. Documentation
+
+- [x] Update quick start, known issues and hardware instructions.
+- [ ] Add final platform, hardware and installer evidence to the release records.
+
+## 4. Check the final candidate on macOS, Windows and Linux
+
+- [ ] Confirm the three CI jobs pass on the commit intended for merge.
+- [ ] Python suite: `python -m pytest -q` in `backend/`.
+- [ ] Desktop suite: `npm test` in `desktop/`.
+- [ ] Source backend smoke check: `npm run smoke:backend` in `desktop/`.
+
+Windows deserves the most attention. The new frame writer and the per-clip
+folders use the same write-to-temporary-then-rename code that needed
+Windows-only fixes for 0.1.0.
+
+## 5. Build each platform
+
+- [ ] macOS Apple Silicon: `npm run build:mac`.
+- [ ] Windows x64: `npm run build:win`.
+- [ ] Linux x64: `npm run build:linux` for the AppImage, plus the DEB command
+      in [BUILD.md](BUILD.md).
+- [ ] Run the packaged smoke check on each build.
+- [ ] Run `node scripts/verify-licenses.js /path/to/resources --strict-native`
+      from `desktop/` on each build.
+- [ ] Regenerate the third-party source and notice ZIPs. The licence review
+      from 0.1.0 should carry over because no dependencies changed.
+
+## 6. Check each packaged app with the sonar
+
+- [ ] Connect and view live sonar and the echogram.
+- [ ] Change range in several fresh sessions. The original fault affected about
+      one session in five, so a single session proves little.
+- [ ] Enable and disable the sonar, and confirm the device actually stops.
+- [ ] Record in each format (video only, JPEG frames only, both) to an exFAT
+      external drive, then stop and confirm the files are finalized.
+- [ ] Open a recorded frame in an ordinary image viewer.
+- [ ] Convert a recorded frame folder with
+      `backend/live_viewer/warp_polar_to_xy.py`.
+
+## 7. Release
+
+- [ ] Open a pull request to `main` and merge it.
+- [ ] Tag the release commit.
+- [ ] Create a draft GitHub release with the installers and the third-party
+      source archives.
+- [ ] State the recording format change prominently in the release notes.
+
+## Testing with saved recordings
+
+The [offline converter](../backend/README.md#offline-conversion) supports
+historical angle sidecars and embedded metadata. It exercises image decoding
+and geometry. Live control and network setup require the hardware checks above.

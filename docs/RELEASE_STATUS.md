@@ -1,4 +1,13 @@
-# Release preparation checkpoint — updated 2026-10-15
+# Release status
+
+## 0.2.0 candidate
+
+The source version is 0.2.0. The [changelog](../CHANGELOG.md) describes
+the recording migration. The checks workflow targets Ubuntu, macOS and
+Windows. Final package, hardware and source-archive verification is pending.
+See [validation](VALIDATION.md) and the [release checklist](RELEASE_TODO.md).
+
+## 0.1.0 checkpoint — 2026-10-15
 
 The maintainer confirmed on 2026-10-15 that all offered packaged apps have been
 tested with sonar hardware: macOS Apple Silicon DMG, Windows x64 EXE, and Linux
@@ -34,13 +43,6 @@ until the new installer completed.
 
 ## Linux verification
 
-User-authorized host: `ssh dori`.
-Current checkout, explicitly selected by the user: `/mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release`.
-Earlier build checkout: `/mnt/data2_8tb/code_assets/OpenScope/outputs/legacy-builds/20261014`.
-The final shared source update was applied to the current checkout after verifying
-its baseline commit `d82f7de` and clean tracked worktree. Its existing
-`backend/controller-settings.json` and copied Mac DMG were preserved.
-
 `build/native-conda` contains Python 3.12.15, NumPy 2.0.2, Pillow 12.3.0,
 OpenCV 5.0.0 / Qt 6.12.0, patched PNG/TIFF/OpenSSL, and an LGPL FFmpeg
 8.1.3 rebuild with OpenH264. The initial Conda FFmpeg 8.1.2 was replaced before
@@ -63,9 +65,7 @@ Current evidence: `build/linux-final-rebuild-20261015.log`,
 
 ## Windows verification — 2026-10-15
 
-SSH access to the user's Windows host now works over the phone hotspot. Work is
-inside `C:\Users\fishe\garmin_emulator`; no system Python or Conda base packages
-were changed. `build/native-conda` contains Python 3.12.15, OpenCV 5.0.0 / Qt
+`build/native-conda` contains Python 3.12.15, OpenCV 5.0.0 / Qt
 6.12.0, Pillow 12.3.0, OpenSSL 3.6.5, PNG 1.6.59, TIFF 4.7.2 and shared LGPL
 FFmpeg 9.0.2. The actual avutil DLL reports LGPL v3+ with GPL disabled.
 
@@ -110,51 +110,7 @@ profiles, caches and installers remain local build outputs. The GitHub workflow
 was updated but not executed. On 2026-10-15 the user confirmed Mac and Windows
 work with the hardware, and subsequently confirmed both Linux packages tested too.
 
-## Safe resume
-
-- Preserve `build/native-security/` on the Mac, especially sources, wheels,
-  notices, profile and logs. The compiler object trees were removed to save space;
-  original source archives remain. Preserve the remote Conda package cache.
-- Windows remediation and final cross-platform build changes are on
-  `release/desktop-preparation`. Earlier work is in `d82f7de`.
-  `release/` was pre-existing and left alone.
-- Read this file, `docs/BUILD.md`, and current logs before resuming.
-- Mac profile verification: `python3.12 scripts/prepare_macos_runtime.py`.
-- Rebuild Mac backend: `node desktop/scripts/build-backend.js mac`.
-- Linux: in the isolated checkout, put the user's Node 22 directory on PATH,
-  then `node desktop/scripts/build-backend.js linux`.
-- Preserve the prepared Windows runtime and package cache; rebuild using
-  `cd desktop` then `npm run build:win`.
-- No signing credentials, release publication, tags or remote pushes were used.
-
-## Commands for the prepared machines
-
-Mac: `cd desktop && npm run build:mac` uses the saved patched runtime.
-The complete DMG/source/notice assets are in the local `dist/` directory.
-
-Linux: `ssh dori`, then:
-
-```bash
-cd /mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release/desktop
-export PATH=/home/mahobley/.nvm/versions/node/v22.22.3/bin:$PATH
-npm run build:linux
-```
-
-Use `/mnt/data2_8tb/code_assets/OpenScope/outputs/garmin_release`, as requested. Its `dist/` directory contains the
-rebuilt AppImage and the matching third-party source and notice ZIPs.
-
-Windows PowerShell, using the prepared checkout:
-
-```powershell
-cd C:\Users\fishe\garmin_emulator\desktop
-npm run build:win
-```
-
-To install the generated unsigned Windows build interactively:
-
-```powershell
-Start-Process "C:\Users\fishe\garmin_emulator\dist\OpenScope Setup 0.1.0.exe"
-```
+See the [build guide](BUILD.md) for platform prerequisites and commands.
 
 ## Preserved source and remaining limits
 
@@ -169,7 +125,7 @@ their validated runtime after pulling; fresh machines must run runtime preparati
 `dist/OpenScope-0.1.0-final-source.tar.gz` is the final Mac/Linux source snapshot,
 including the updated platform checkpoints. It is also retained in Linux `dist/`.
 
-The Mac is unsigned. Linux was built/tested on Ubuntu 24.04 on dori; other distro
+The Mac is unsigned. Linux was built/tested on Ubuntu 24.04; other distro
 compatibility is not established by these tests. Physical desktop and hardware
 operation have since been confirmed by the maintainer.
 One unfixed moderate sprintf-js advisory remains in the npm build-tool tree

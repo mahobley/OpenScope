@@ -633,7 +633,7 @@ document.querySelector("#choose-recording-folder").addEventListener("click", asy
 document.querySelector("#recording-format").addEventListener("change", event => {
   const format = event.target.value;
   event.target.disabled = true;
-  action("set_recording_formats", {video: format !== "png", png: format !== "video"});
+  action("set_recording_formats", {video: format !== "frames", frames: format !== "video"});
 });
 document.querySelector("#apply-autosave").addEventListener("click", () => {
   action("set_autosave", {
@@ -786,8 +786,8 @@ async function refresh() {
       range.style.setProperty("--maximum", `${status.intensity_max / 255 * 100}%`);
     }
     const format = document.querySelector("#recording-format");
-    format.value = status.record_video_enabled === false ? "png"
-      : (status.record_png_enabled === false ? "video" : "both");
+    format.value = status.record_video_enabled === false ? "frames"
+      : (status.record_frames_enabled === false ? "video" : "both");
     format.disabled = status.recording === true || status.recording_requested === true || status.autosave_raw === true;
     const recording = document.querySelector("#recording");
     recording.classList.toggle("active", status.recording === true);

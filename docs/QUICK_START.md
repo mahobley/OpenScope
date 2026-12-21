@@ -62,14 +62,19 @@ journal must be removed manually; the app reports conflicts before negotiation.
 
 ## View and record
 
-Check that the live sonar display updates. Adjust range and display gain; verify
-that range changes actually take effect. Disabling sonar can fail intermittently,
-and range control can require a restart; see [known issues](KNOWN_ISSUES.md).
+Check the live image and confirm that range and gain adjustments take effect.
+After using **Disable sonar**, verify that the device stops transmitting.
+See [known issues](KNOWN_ISSUES.md) for troubleshooting.
 
-Scroll to **Recording & outputs**, choose a destination and recording format,
-then **Apply paths** before recording. You can record video, JPEG frames with
-metadata, or both. Stop recording before changing output formats or disconnecting a drive.
-Stop recording and the session before quitting the app.
+Under **Recording & outputs**, select a destination and choose **Apply paths**.
+Version 0.2.0 can record video, JPEG frames with embedded metadata, or both.
+Autosave defaults to five-minute clips, each with its own frame folder.
+Stop recording before changing formats or disconnecting a drive. Stop the
+session before quitting.
+
+Keep the angle CSV and metadata text alongside older 0.1.0 PNGs. See
+[offline conversion](../backend/README.md#offline-conversion) for processing
+both formats without a sonar connection.
 
 If startup fails, use **Export diagnostics** and follow the issue-reporting
 instructions. The current build has no automatic update workflow; install a

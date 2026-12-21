@@ -21,7 +21,6 @@ After discussing that native fixes require replacement/rebuilding, they asked
 to address the vulnerabilities while preserving functionality. Native dependency
 work was just starting when the user requested this restart checkpoint.
 
-Workspace: `/Users/mahobley/Code/openscope-release`.
 Current checkout: `f0ba7f8170514fd6903123eabda2baeb9cbd337a`.
 Do not discard the existing edits or the unrelated, untracked `release/` folder.
 
