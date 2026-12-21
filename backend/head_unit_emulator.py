@@ -145,6 +145,9 @@ class EmulatorRuntime:
         tuple[SonarDispatch, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_requests: queue.Queue[SonarDispatch] = field(default_factory=queue.Queue)
+    # Newest range the viewer asked for. A power-cycled GLS10 restarts at its
+    # own default, so every new TCP 50224 session is told this range again.
+    requested_range: str | int | None = None
 
 
 HEAD_50220 = bytes.fromhex(
@@ -1228,6 +1231,27 @@ def discovery_50051_loop(
             sock.sendto(reply, (GLS_IP, 50051))
 
 
+def session_start_range(
+    runtime: EmulatorRuntime, startup_range: str | int | None
+) -> str | int | None:
+    """Return the range to send when a TCP 50224 session starts.
+
+    Folds any queued viewer request into ``runtime.requested_range`` so it is
+    sent once, with the new session base, rather than again from the queue.
+    The user's newest request wins over the configured startup range.
+    """
+    while True:
+        try:
+            range_value, _packet, sent = runtime.range_commands.get_nowait()
+        except queue.Empty:
+            break
+        runtime.requested_range = range_value
+        sent.set()
+    if runtime.requested_range is not None:
+        return runtime.requested_range
+    return startup_range
+
+
 def tcp_exchange(
     runtime: EmulatorRuntime,
     port: int,
@@ -1318,11 +1342,24 @@ def tcp_exchange(
                 session_base = int.from_bytes(received[12:16], "little")
                 LOG.info("TCP 50224 session relocation base: 0x%08x",
                          session_base)
-                if startup_range is not None:
-                    sock.sendall(build_session_range_packet(
-                        startup_range, session_base))
-                    LOG.info("Requested startup GLS10 range: %s ft",
-                             startup_range)
+                restore_range = session_start_range(runtime, startup_range)
+                if restore_range is not None:
+                    range_packet = build_session_range_packet(
+                        restore_range, session_base)
+                    sock.sendall(range_packet)
+                    if runtime.requested_range is None:
+                        LOG.info("Requested startup GLS10 range: %s ft",
+                                 restore_range)
+                    else:
+                        LOG.info("Restoring requested GLS10 range for the "
+                                 "new session: %s ft", restore_range)
+                    LOG.info(
+                        "Set GLS10 range to %s ft using base=0x%08x "
+                        "packet=%s",
+                        restore_range,
+                        session_base,
+                        range_packet.hex(),
+                    )
                 # Once initialization completes, the healthy head immediately
                 # transitions from the pre-response 0x26 state to 0x2a and
                 # maintains that active state once per second.
@@ -1537,7 +1574,9 @@ def viewer_control_loop(
                     raise ValueError
                 # Retain the newest requested target across a GLS10 power
                 # cycle. The TCP 50224 worker consumes it only after its new
-                # session has supplied a fresh relocation base.
+                # session has supplied a fresh relocation base, and resends
+                # requested_range at the start of every later session.
+                runtime.requested_range = range_value
                 while True:
                     try:
                         runtime.range_commands.get_nowait()

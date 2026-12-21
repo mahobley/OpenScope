@@ -924,6 +924,34 @@ def test_viewer_range_request_is_retained_while_control_reconnects():
     assert control_socket.replies == [
         (b"QUEUED", ("127.0.0.1", 12345)),
     ]
+    assert runtime.requested_range == 40
+
+
+def test_new_gls10_session_restores_the_users_range():
+    runtime = emulator.EmulatorRuntime()
+
+    # First session with no request yet: the configured startup range.
+    assert emulator.session_start_range(runtime, "15") == "15"
+    assert emulator.session_start_range(runtime, None) is None
+
+    # A request queued before the session starts is sent once, at start.
+    sent = threading.Event()
+    runtime.range_commands.put((20, emulator.build_range_packet(20), sent))
+    runtime.requested_range = 20
+    assert emulator.session_start_range(runtime, "15") == 20
+    assert sent.is_set()
+    assert runtime.range_commands.empty()
+
+    # After a power cycle the GLS10 boots at its own default; each new
+    # session gets the user's range again, not the startup range.
+    assert emulator.session_start_range(runtime, "15") == 20
+    assert emulator.session_start_range(runtime, None) == 20
+
+    # The newest of several queued requests wins.
+    runtime.range_commands.put((35, emulator.build_range_packet(35), threading.Event()))
+    runtime.range_commands.put(("min", emulator.build_range_packet("min"), threading.Event()))
+    assert emulator.session_start_range(runtime, "15") == "min"
+    assert runtime.requested_range == "min"
 
 
 def test_sonar_coordinator_uses_supplied_runtime_and_preserves_order():
