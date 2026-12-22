@@ -212,6 +212,7 @@ class Interruption(camp.Trial):
             save_frames=self.scenario == "recording", autosave_minutes=10,
             auto_configure_interface=True, debug=False))
         start = time.monotonic()
+        enabled_at = []
 
         def ready(view):
             log = self.log()
@@ -221,6 +222,18 @@ class Interruption(camp.Trial):
                 if (view.get("streaming") and view.get("sonar_enabled") is True
                         and view.get("range") in camp.RANGES and view.get("frame_sequence", 0) > 1):
                     return "pass"
+                # The GLS10 keeps sonar disabled across sessions and power
+                # cycles. Rely on the viewer's own "connected but silent"
+                # detection, then press Enable once, as a user would.
+                if (not enabled_at and time.monotonic() - start > 8
+                        and view.get("no_signal_state") == "waiting"
+                        and view.get("gls10_connected") is True
+                        and view.get("sonar_enabled") is not True
+                        and not view.get("sonar_pending")):
+                    enabled_at.append(round(time.monotonic() - start, 2))
+                    camp.event("sonar_off_at_start", trial=self.number, after_s=enabled_at[0])
+                    camp.progress(f"trial {self.number}: GLS10 connected with sonar off; pressing Enable")
+                    self.action("toggle_sonar")
             return None
 
         try:
@@ -228,7 +241,12 @@ class Interruption(camp.Trial):
         except RuntimeError as exc:
             outcome, view = "engine_stopped", {}
             self.info["startup_error"] = str(exc)
-        evidence = {}
+        evidence = {"sonar_off_at_start": bool(enabled_at),
+                    "gls10_connected": view.get("gls10_connected"),
+                    "no_signal_state": view.get("no_signal_state")}
+        if enabled_at:
+            evidence["enable_pressed_after_s"] = enabled_at[0]
+            self.info["sonar_off_at_start"] = True
         if on_at is not None:
             evidence["seconds_from_power_on"] = round(time.monotonic() - on_at, 2)
         self.save("startup", outcome, start, view, reason=self.info.get("startup_error"), **evidence)
@@ -500,6 +518,9 @@ def write_summary(phase):
             f"{sum(bool(t.get('range_preserved')) for t in rows):>10}  "
             f"{sum(bool(t.get('stale_range_display')) for t in rows):>11}  "
             f"{(f'{statistics.median(stream):.1f}' if stream else '-'):>20}")
+    off = [t for t in TRIALS if t.get("sonar_off_at_start")]
+    lines += ["", f"Sessions that found the GLS10 connected with sonar off and pressed Enable: {len(off)}"
+              + (f" (trials {', '.join(str(t['trial']) for t in off)})" if off else "")]
     lines += ["", "Issues"]
     lines += [f"Trial {t['trial']} {t['scenario']} {t['seconds']:g}s: {issue}"
               for t in TRIALS for issue in t["issues"]]
