@@ -148,7 +148,14 @@ def blackout(on):
             "}\n"))
         ALTERED.add("blackout")
     else:
-        sudo("nft", "delete", "table", "netdev", NFT_TABLE, check=False)
+        deleted = sudo("nft", "delete", "table", "netdev", NFT_TABLE, check=False)
+        if deleted.returncode:
+            # Only an already-absent table counts as restored; anything else
+            # (sudo expired, nft error) may leave the interface dropping traffic.
+            listed = sudo("nft", "list", "table", "netdev", NFT_TABLE, check=False)
+            if listed.returncode == 0 or "No such file" not in listed.stderr:
+                raise OSError(f"nft table {NFT_TABLE} may still be blocking {INTERFACE}: "
+                              f"{(deleted.stderr or deleted.stdout).strip()}")
         ALTERED.discard("blackout")
 
 
@@ -292,6 +299,14 @@ class Interruption(camp.Trial):
         self.info["cut_held_s"] = round(restored - started, 2)
         return started, restored
 
+    def control_session_back(self, offset):
+        """Fresh evidence since ``offset``: a new TCP 50224 session, then a TCP
+        50227 heartbeat opened after it. The viewer's disabled state alone can be
+        left over from before the cut."""
+        log = self.log(offset)
+        base = log.rfind("session relocation base:")
+        return base >= 0 and "Started TCP 50227 identity heartbeat" in log[base:]
+
     def await_recovery(self, restored, before_frame, offset, allow_disabled=False):
         start = time.monotonic()
         previous = [before_frame]
@@ -301,9 +316,11 @@ class Interruption(camp.Trial):
         def resumed(view):
             if not view.get("streaming"):
                 self.stalled = True
-                if (allow_disabled and view.get("sonar_enabled") is False
+                if (allow_disabled and link_up is not None
+                        and view.get("sonar_enabled") is False
                         and view.get("sonar_transition") in ("confirmed", "failed")
-                        and not view.get("sonar_pending")):
+                        and not view.get("sonar_pending")
+                        and self.control_session_back(offset)):
                     return "pass_disabled"
                 return None
             frame = view.get("frame_id")
@@ -326,7 +343,14 @@ class Interruption(camp.Trial):
             self.info["base"] = self.latest_base()
         return outcome.startswith("pass"), view
 
-    def consistency(self, view, range_before):
+    def device_range(self):
+        """Newest range the GLS10's own frames reported (logged on change)."""
+        reports = camp.REPORT_RE.findall(self.log())
+        return reports[-1][1] if reports else None
+
+    def consistency(self, view, range_before, expected):
+        """Viewer and device agree, and the device is at ``expected``: the range
+        the user last asked for, which OpenScope must restore after a cut."""
         start = time.monotonic()
         self.wait_for(lambda _view: None, 5, "settle")
         latest = self.view_quietly() or view
@@ -335,23 +359,50 @@ class Interruption(camp.Trial):
             problems.append(f"streaming={latest.get('streaming')} but sonar_enabled={latest.get('sonar_enabled')}")
         if latest.get("range_pending") or latest.get("sonar_pending") not in (None, False):
             problems.append("a command is still pending after recovery")
-        reports = camp.REPORT_RE.findall(self.log())
-        device = reports[-1][1] if reports else None
-        if latest.get("streaming") and device is not None and str(latest.get("range")) != device:
-            problems.append(f"viewer range {latest.get('range')} but frames report {device}")
-        # Judge the device, not the viewer: the viewer can hold a stale range.
-        preserved = str(device if device is not None else latest.get("range")) == str(range_before)
-        self.info.update(range_before=range_before, range_after_viewer=latest.get("range"),
+        # Without images the last frame report predates the cut; the device
+        # range is judged after Enable instead (see functional).
+        device = self.device_range() if latest.get("streaming") else None
+        preserved = None
+        if latest.get("streaming"):
+            if device is None:
+                problems.append("no frame-reported range while streaming")
+            elif str(latest.get("range")) != device:
+                problems.append(f"viewer range {latest.get('range')} but frames report {device}")
+            # Judge the device, not the viewer: the viewer can hold a stale range.
+            preserved = device == str(expected)
+            if device is not None and not preserved:
+                problems.append(f"device range {device} but expected {expected}")
+        self.info.update(range_before=range_before, range_expected=expected,
+                         range_after_viewer=latest.get("range"),
                          range_after_device=device, range_preserved=preserved,
                          stale_range_display=any(p.startswith("viewer range") for p in problems))
         self.save("consistency", "fail" if problems else "pass", start, latest,
                   reason="; ".join(problems) or None, device_range=device,
-                  range_before=range_before, range_preserved=preserved)
+                  range_before=range_before, range_expected=expected,
+                  range_preserved=preserved)
         return latest
 
-    def functional(self, state):
+    def range_after_enable(self, state, expected):
+        """Judge the restored range once images return after Enable."""
+        start = time.monotonic()
+        self.wait_for(lambda _view: None, 3, "settle")
+        latest = self.view_quietly() or state
+        device = self.device_range()
+        preserved = device == str(expected)
+        self.info.update(range_after_device=device, range_after_viewer=latest.get("range"),
+                         range_preserved=preserved)
+        self.save("range_after_enable", "pass" if preserved else "fail", start, latest,
+                  target=expected, reason=None if preserved else
+                  f"device range {device} but expected {expected}",
+                  device_range=device, range_preserved=preserved)
+        return latest
+
+    def functional(self, state, expected=None):
         if state.get("sonar_enabled") is False:
             state = self.transition(True, "enable_after_recovery", state)
+            if (expected is not None and state.get("streaming")
+                    and self.info.get("range_preserved") is None and not camp.STOP.is_set()):
+                state = self.range_after_enable(state, expected)
         if not state.get("streaming") or camp.STOP.is_set():
             return state
         target = next(value for value in FUNCTIONAL_TARGETS if value != state.get("range"))
@@ -387,12 +438,14 @@ class Interruption(camp.Trial):
         before_frame = (self.view_quietly() or state).get("frame_id")
         offset = (camp.DIRECTORY / "controller.log").stat().st_size
         allow_disabled = False
+        expected_range = range_before
         if self.scenario == "mid_disable":
             self.action("toggle_sonar")
             camp.STOP.wait(1.0)
             allow_disabled = True
         elif self.scenario == "mid_range":
             self.action("set_range", value=50)
+            expected_range = 50  # the newest request must win after the cut
             camp.STOP.wait(.3)
         kind = {"power_blip": "power", "mid_disable": "power", "mid_range": "power",
                 "recording": "power"}.get(self.scenario, self.scenario)
@@ -400,8 +453,8 @@ class Interruption(camp.Trial):
         ok, state = self.await_recovery(restored, before_frame, offset, allow_disabled)
         if not ok or camp.STOP.is_set():
             return
-        state = self.consistency(state, range_before)
-        state = self.functional(state)
+        state = self.consistency(state, range_before, expected_range)
+        state = self.functional(state, expected_range)
         if self.scenario == "recording" and not camp.STOP.is_set():
             self.watch(10)
             view = self.view_quietly() or state
@@ -443,6 +496,9 @@ class Interruption(camp.Trial):
     def finish(self):
         interrupted = camp.STOP.is_set()
         issues = list(restore_everything())
+        if issues:
+            # The bench may still be cut off; later trials would mean nothing.
+            camp.STOP.set()
         try:
             state = self.controller()
             if state["running"]:

@@ -169,20 +169,22 @@ function updateNoSignalState(status) {
   const enabling = status.sonar_pending === true;
   const canPromptForEnable = waiting && status.sonar_enabled !== true;
   // Connected but silent: the GLS10 keeps a disabled sonar across sessions.
-  const connectedButOff = canPromptForEnable && status.gls10_connected === true;
+  // Control sessions are up but no image has arrived: usually sonar is off,
+  // but a slow first frame or an image-path problem looks the same.
+  const connectedNoImages = canPromptForEnable && status.gls10_connected === true;
   enableCallout.hidden = !canPromptForEnable;
   enableButton.disabled = enabling;
   enableButton.textContent = enabling ? "Enabling sonar…" : "Enable sonar";
-  empty.querySelector("strong").textContent = connectedButOff
-    ? "GLS10 connected, sonar is off"
+  empty.querySelector("strong").textContent = connectedNoImages
+    ? "GLS10 connected, waiting for sonar images"
     : waiting ? "No incoming sonar signal" : "Sonar stream has stopped";
-  document.querySelector("#empty-detail").textContent = connectedButOff
-    ? "The GLS10 is connected but not transmitting. It keeps sonar switched off from an earlier session until it is enabled again."
+  document.querySelector("#empty-detail").textContent = connectedNoImages
+    ? "The GLS10 is connected but no images have arrived. It keeps sonar switched off from an earlier session until it is enabled again, so sonar is probably off."
     : waiting
       ? "No decoded sonar frames received yet."
       : "Trying to re-establish the network connection. The last received frame is shown while it recovers.";
-  document.querySelector("#empty-guidance").textContent = connectedButOff
-    ? "Press Enable sonar to start transmitting."
+  document.querySelector("#empty-guidance").textContent = connectedNoImages
+    ? "Press Enable sonar to start transmitting. If images still do not appear, check the stream setting and network adapter."
     : canPromptForEnable
       ? "Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears."
       : "Check the sonar power, Ethernet connection, network adapter, and stream setting.";

@@ -116,9 +116,15 @@ class SonarDispatch:
     enabled: bool
     deadline: float
     dispatched: threading.Event = field(default_factory=threading.Event)
+    # Set when a newer Enable/Disable request replaces this one.
+    superseded: threading.Event = field(default_factory=threading.Event)
 
     def expired(self) -> bool:
         return time.monotonic() >= self.deadline
+
+    def stale(self) -> bool:
+        """True once this request must not be sent: expired or replaced."""
+        return self.superseded.is_set() or self.expired()
 
 
 @dataclass
@@ -162,8 +168,10 @@ class EmulatorRuntime:
     # Set when the GLS10 is lost; the presence loop then broadcasts every
     # second until the GLS10 answers discovery again.
     presence_burst: threading.Event = field(default_factory=threading.Event)
-    # Asks the TCP 50227 worker to drop its connection and open a new one.
-    reopen_50227: threading.Event = field(default_factory=threading.Event)
+    # Newest sonar request (viewer or session restore); submitting another
+    # marks it superseded so an older restore cannot override a newer click.
+    current_sonar_request: SonarDispatch | None = None
+    sonar_request_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 HEAD_50220 = bytes.fromhex(
@@ -1338,29 +1346,59 @@ def ready_to_reconnect(
 SONAR_RESTORE_TIMEOUT_SECONDS = 60.0
 
 
-def reopen_stale_50227(runtime: EmulatorRuntime) -> bool:
-    """Reopen TCP 50227 when a new 50224 session starts while it is open.
+def tcp_50227_is_stale(runtime: EmulatorRuntime, generation: int) -> bool:
+    """True when a 50227 connection begun at ``generation`` predates the
+    current TCP 50224 session.
 
-    Bench: a 50227 connection that outlived its 50224 session carried one
-    command, then dropped, and the GLS10 left every later 50227
-    initialization unanswered. Recoveries in which 50227 was reopened after
-    the new 50224 session all worked. Clearing ready first keeps sonar
-    commands off the stale connection.
+    ``generation`` is ``runtime.sessions_started`` read before the 50227
+    connection was opened. Bench: a 50227 connection that outlived its 50224
+    session carried one command, then dropped, and the GLS10 left every later
+    50227 initialization unanswered; recoveries that reopened 50227 after the
+    new 50224 session all worked. A connection opened before the first
+    session (generation 0) belongs to that first session.
+    """
+    return runtime.sessions_started > max(generation, 1)
+
+
+def withdraw_stale_50227(runtime: EmulatorRuntime) -> bool:
+    """Stop sonar commands using a 50227 connection from an earlier session.
+
+    Called when a new 50224 session starts. The 50227 worker then sees
+    ``tcp_50227_is_stale`` and reconnects; this only closes the window until
+    it does. Returns whether a ready connection was withdrawn.
     """
     if not runtime.tcp_50227_ready.is_set():
         return False
     runtime.tcp_50227_ready.clear()
-    runtime.reopen_50227.set()
     return True
 
 
+def submit_sonar_request(runtime: EmulatorRuntime, request: SonarDispatch) -> None:
+    """Queue a sonar request, superseding every earlier one."""
+    with runtime.sonar_request_lock:
+        previous = runtime.current_sonar_request
+        if previous is not None:
+            previous.superseded.set()
+        runtime.current_sonar_request = request
+        runtime.sonar_requests.put(request)
+
+
 def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
-    """Re-request the user's last sonar state for a GLS10 session after the first."""
-    if runtime.sessions_started < 2 or runtime.requested_sonar_enabled is None:
+    """Re-request the user's last sonar state for a GLS10 session after the first.
+
+    A newer request still waiting to go out already carries that state, so
+    it is left to deliver it (and report its own result to the viewer).
+    """
+    wanted = runtime.requested_sonar_enabled
+    if runtime.sessions_started < 2 or wanted is None:
         return False
-    runtime.sonar_requests.put(SonarDispatch(
-        runtime.requested_sonar_enabled,
-        time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
+    with runtime.sonar_request_lock:
+        pending = runtime.current_sonar_request
+        if (pending is not None and pending.enabled == wanted
+                and not pending.stale() and not pending.dispatched.is_set()):
+            return False
+    submit_sonar_request(runtime, SonarDispatch(
+        wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
     ))
     return True
 
@@ -1427,6 +1465,7 @@ def tcp_exchange(
         if session_lost:
             session_lost = False
             LOG.info("GLS10 answered discovery; reconnecting TCP 50224")
+        generation = runtime.sessions_started
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3)
@@ -1484,7 +1523,7 @@ def tcp_exchange(
                 LOG.info("TCP 50224 session relocation base: 0x%08x",
                          session_base)
                 runtime.sessions_started += 1
-                if runtime.sessions_started > 1 and reopen_stale_50227(runtime):
+                if runtime.sessions_started > 1 and withdraw_stale_50227(runtime):
                     LOG.info("New TCP 50224 session; reopening TCP 50227")
                 if queue_sonar_state_restore(runtime):
                     LOG.info("Restoring requested GLS10 sonar state for the "
@@ -1555,7 +1594,7 @@ def tcp_exchange(
                     except queue.Empty:
                         pass
                     else:
-                        if request.expired():
+                        if request.stale():
                             continue
                         sonar_enabled = request.enabled
                         sock.sendall(build_session_sonar_state_packet(
@@ -1599,15 +1638,19 @@ def tcp_exchange(
                             pending_sonar_state_ack.set()
                             pending_sonar_state_ack = None
             elif port == 50227:
-                runtime.reopen_50227.clear()
+                def drop_if_stale() -> None:
+                    if tcp_50227_is_stale(runtime, generation):
+                        sock.close()
+                        raise ConnectionError(
+                            "TCP 50227 belongs to an earlier 50224 session")
+                drop_if_stale()
                 runtime.tcp_50227_ready.set()
                 LOG.info("Started TCP 50227 identity heartbeat")
                 last_heartbeat = time.monotonic()
                 while not runtime.stop.wait(.01):
-                    if runtime.reopen_50227.is_set():
-                        sock.close()
-                        raise ConnectionError(
-                            "TCP 50227 belongs to the previous 50224 session")
+                    # Checked before every command: a new 50224 session can
+                    # start between the check above and ready being set.
+                    drop_if_stale()
                     try:
                         request, packet, sent = (
                             runtime.sonar_commands.get_nowait()
@@ -1615,7 +1658,7 @@ def tcp_exchange(
                     except queue.Empty:
                         pass
                     else:
-                        if request.expired():
+                        if request.stale():
                             continue
                         sock.sendall(packet)
                         sent.set()
@@ -1678,13 +1721,13 @@ def sonar_command_coordinator(runtime: EmulatorRuntime) -> None:
             request = runtime.sonar_requests.get(timeout=1)
         except queue.Empty:
             continue
-        while not runtime.stop.is_set() and not request.expired():
+        while not runtime.stop.is_set() and not request.stale():
             if runtime.tcp_50224_ready.is_set() and runtime.tcp_50227_ready.is_set():
                 break
             runtime.stop.wait(.05)
         if runtime.stop.is_set():
             return
-        if request.expired():
+        if request.stale():
             continue
 
         packet = ENABLE_SONAR_PACKET if request.enabled else DISABLE_SONAR_PACKET
@@ -1692,7 +1735,7 @@ def sonar_command_coordinator(runtime: EmulatorRuntime) -> None:
         def send_and_wait(commands, *args) -> bool:
             sent = threading.Event()
             commands.put((request, *args, sent))
-            while not runtime.stop.is_set() and not request.expired():
+            while not runtime.stop.is_set() and not request.stale():
                 if sent.wait(.05):
                     return True
             return sent.is_set()
@@ -1758,7 +1801,7 @@ def viewer_control_loop(
                     elif last_sonar_request.dispatched.is_set():
                         reply = b"SENT"
                     else:
-                        reply = b"EXPIRED" if last_sonar_request.expired() else b"QUEUED"
+                        reply = b"EXPIRED" if last_sonar_request.stale() else b"QUEUED"
                     sock.sendto(reply, address)
                     continue
                 now = time.monotonic()
@@ -1775,7 +1818,7 @@ def viewer_control_loop(
                 # but let a control click survive session startup/reconnect.
                 last_sonar_request = SonarDispatch(enabled, deadline)
                 last_sonar_address = address
-                runtime.sonar_requests.put(last_sonar_request)
+                submit_sonar_request(runtime, last_sonar_request)
                 sock.sendto(b"QUEUED", address)
                 continue
             else:

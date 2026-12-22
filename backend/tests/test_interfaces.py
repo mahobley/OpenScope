@@ -1069,15 +1069,82 @@ def test_link_carrier_is_only_read_on_linux(monkeypatch):
 
 def test_new_50224_session_reopens_a_surviving_50227_connection():
     runtime = emulator.EmulatorRuntime()
-    # After a power cut 50227 is already down: nothing to reopen.
-    assert not emulator.reopen_stale_50227(runtime)
-    assert not runtime.reopen_50227.is_set()
-    # After a short comms gap it may still be open: close it first so no
-    # sonar command goes out on it, then let the worker reconnect.
+    # A 50227 connection opened before or during the first session belongs to it.
+    assert not emulator.tcp_50227_is_stale(runtime, generation=0)
+    runtime.sessions_started = 1
+    assert not emulator.tcp_50227_is_stale(runtime, generation=0)
+    assert not emulator.tcp_50227_is_stale(runtime, generation=1)
+    # A later 50224 session makes it stale, whether it was already ready or
+    # still initializing when that session started.
+    runtime.sessions_started = 2
+    assert emulator.tcp_50227_is_stale(runtime, generation=0)
+    assert emulator.tcp_50227_is_stale(runtime, generation=1)
+    assert not emulator.tcp_50227_is_stale(runtime, generation=2)
+
+    # After a power cut 50227 is already down: nothing to withdraw.
+    assert not emulator.withdraw_stale_50227(runtime)
+    # After a short comms gap it may still be open: stop commands using it.
     runtime.tcp_50227_ready.set()
-    assert emulator.reopen_stale_50227(runtime)
+    assert emulator.withdraw_stale_50227(runtime)
     assert not runtime.tcp_50227_ready.is_set()
-    assert runtime.reopen_50227.is_set()
+
+
+def test_newer_sonar_request_supersedes_a_queued_restore():
+    runtime = emulator.EmulatorRuntime()
+    runtime.sessions_started = 2
+    runtime.requested_sonar_enabled = True
+    assert emulator.queue_sonar_state_restore(runtime)
+    restore = runtime.sonar_requests.get_nowait()
+    assert not restore.stale()
+
+    # The user presses Disable while 50227 is still down.
+    click = emulator.SonarDispatch(False, emulator.time.monotonic() + 15)
+    emulator.submit_sonar_request(runtime, click)
+    assert restore.stale()
+    assert not click.stale()
+    # Even once the click itself expires, the old restore stays dead.
+    click.deadline = 0.0
+    assert click.stale() and restore.stale()
+
+
+def test_restore_leaves_a_pending_click_with_the_same_state_to_report():
+    runtime = emulator.EmulatorRuntime()
+    runtime.sessions_started = 2
+    runtime.requested_sonar_enabled = True
+    click = emulator.SonarDispatch(True, emulator.time.monotonic() + 15)
+    emulator.submit_sonar_request(runtime, click)
+    runtime.sonar_requests.get_nowait()
+    assert not emulator.queue_sonar_state_restore(runtime)
+    assert runtime.sonar_requests.empty()
+    assert not click.stale()
+    # Once that click has gone out, a later session restores as usual.
+    click.dispatched.set()
+    assert emulator.queue_sonar_state_restore(runtime)
+    assert click.stale()
+
+
+def test_sonar_coordinator_drops_a_request_superseded_while_waiting():
+    runtime = emulator.EmulatorRuntime()
+    restore = emulator.SonarDispatch(True, float("inf"))
+    emulator.submit_sonar_request(runtime, restore)
+    thread = threading.Thread(target=emulator.sonar_command_coordinator,
+                              args=(runtime,))
+    thread.start()
+    try:
+        emulator.time.sleep(.2)  # coordinator now holds restore, waiting for 50227
+        click = emulator.SonarDispatch(False, float("inf"))
+        emulator.submit_sonar_request(runtime, click)
+        runtime.tcp_50224_ready.set()
+        runtime.tcp_50227_ready.set()
+        request, sent = runtime.sonar_state_commands.get(timeout=2)
+        assert request is click
+        sent.set()
+        request, packet, sent = runtime.sonar_commands.get(timeout=2)
+        assert request is click and packet == emulator.DISABLE_SONAR_PACKET
+        sent.set()
+    finally:
+        runtime.stop.set()
+        thread.join(timeout=3)
 
 
 def test_new_gls10_session_restores_the_users_range():
@@ -1228,7 +1295,7 @@ def test_browser_viewer_publishes_frames_and_owns_action_queue():
     assert b'"Stream stalled"' in script
     assert b'const canPromptForEnable = waiting && status.sonar_enabled !== true' in script
     assert b'canPromptForEnable && status.gls10_connected === true' in script
-    assert b'"GLS10 connected, sonar is off"' in script
+    assert b'"GLS10 connected, waiting for sonar images"' in script
     controller_page = (CONTROLLER_WEB_ROOT / "index.html").read_bytes()
     assert b'allow="fullscreen"' in controller_page
     assert b"allowfullscreen" in controller_page

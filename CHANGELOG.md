@@ -24,16 +24,19 @@ and can look up historical sidecars in another directory.
   sends every 30 s. After losing the GLS10 (session lost, or on Linux the
   Ethernet link returning) OpenScope now sends it every second until the
   GLS10 answers.
-  When a new GLS10 control session starts while the TCP 50227 connection
-  from the previous one is still open (a comms gap of about 10 s), reopen
-  it; a carried-over 50227 connection left Enable and Disable unsendable.
-- When the GLS10 is connected but sends no images, say that its sonar is off
-  and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
-  the previous message pointed at power and Ethernet instead.
+  When a new GLS10 control session starts while a TCP 50227 connection
+  from before it is still open or still starting (a comms gap of about
+  10 s), reopen it; a carried-over 50227 connection left Enable and Disable
+  unsendable.
+- When the GLS10 is connected but sends no images, say so, explain that its
+  sonar is probably off, and offer Enable sonar. The GLS10 keeps sonar
+  disabled across sessions, and the previous message pointed at power and
+  Ethernet instead.
 - Restore the user's last Enable or Disable after the GLS10 loses power or
   reconnects. The GLS10 saves its sonar state with a delay, so a power cut
   soon after a toggle brought it back in the old state. Nothing is sent if
   the user never toggled the sonar, so a new session never auto-enables it.
+  A newer Enable or Disable always replaces a restore still waiting to go out.
 - Restore the user's range after the GLS10 loses power or reconnects. A
   power-cycled GLS10 restarts at a range it stored earlier, not necessarily
   the latest one, while OpenScope kept showing the range the user had chosen;
