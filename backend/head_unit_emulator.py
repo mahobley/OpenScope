@@ -118,6 +118,9 @@ class SonarDispatch:
     dispatched: threading.Event = field(default_factory=threading.Event)
     # Set when a newer Enable/Disable request replaces this one.
     superseded: threading.Event = field(default_factory=threading.Event)
+    # A session restore, which no viewer request is waiting on.
+    restore: bool = False
+    dispatched_at: float | None = None
 
     def expired(self) -> bool:
         return time.monotonic() >= self.deadline
@@ -1344,6 +1347,9 @@ def ready_to_reconnect(
 # A restored sonar state waits for both control channels; TCP 50227 has
 # come back up to ~8 s after 50224 on the bench.
 SONAR_RESTORE_TIMEOUT_SECONDS = 60.0
+# A restore still counts as under way this long after it went out: images
+# the GLS10 sent before the command took effect are still reaching the viewer.
+SONAR_RESTORE_SETTLE_SECONDS = 5.0
 
 
 def tcp_50227_is_stale(runtime: EmulatorRuntime, generation: int) -> bool:
@@ -1398,9 +1404,29 @@ def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
                 and not pending.stale() and not pending.dispatched.is_set()):
             return False
     submit_sonar_request(runtime, SonarDispatch(
-        wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
+        wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS, restore=True,
     ))
     return True
+
+
+def sonar_restore_under_way(runtime: EmulatorRuntime) -> bool | None:
+    """The state a session restore is still delivering, or None.
+
+    The viewer asks when images arrive while it shows sonar disabled. Bench:
+    a GLS10 power-cycled with sonar disabled restarted streaming, about 11
+    images reached the viewer before the restored Disable went out, and the
+    viewer was left showing sonar enabled over a stopped stream.
+    """
+    with runtime.sonar_request_lock:
+        request = runtime.current_sonar_request
+    if request is None or not request.restore or request.superseded.is_set():
+        return None
+    sent_at = request.dispatched_at
+    if sent_at is None:
+        return None if request.expired() else request.enabled
+    if time.monotonic() - sent_at < SONAR_RESTORE_SETTLE_SECONDS:
+        return request.enabled
+    return None
 
 
 def session_start_range(
@@ -1750,6 +1776,7 @@ def sonar_command_coordinator(runtime: EmulatorRuntime) -> None:
                 runtime.stop.wait(.5)
             delivered = send_and_wait(runtime.sonar_commands, packet)
         if delivered:
+            request.dispatched_at = time.monotonic()
             request.dispatched.set()
 
 
@@ -1803,6 +1830,11 @@ def viewer_control_loop(
                     else:
                         reply = b"EXPIRED" if last_sonar_request.stale() else b"QUEUED"
                     sock.sendto(reply, address)
+                    continue
+                if raw_value == "restoring":
+                    restoring = sonar_restore_under_way(runtime)
+                    sock.sendto({True: b"ENABLE", False: b"DISABLE"}.get(
+                        restoring, b"NONE"), address)
                     continue
                 now = time.monotonic()
                 deadline = now + SONAR_DISPATCH_TIMEOUT_SECONDS

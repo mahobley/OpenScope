@@ -1123,6 +1123,123 @@ def test_restore_leaves_a_pending_click_with_the_same_state_to_report():
     assert click.stale()
 
 
+def test_engine_reports_a_sonar_restore_until_it_has_settled():
+    runtime = emulator.EmulatorRuntime()
+    assert emulator.sonar_restore_under_way(runtime) is None
+    runtime.sessions_started = 2
+    runtime.requested_sonar_enabled = False
+    assert emulator.queue_sonar_state_restore(runtime)
+    restore = runtime.sonar_requests.get_nowait()
+    assert emulator.sonar_restore_under_way(runtime) is False
+
+    # Sent a moment ago: images from before it took effect may still arrive.
+    restore.dispatched_at = emulator.time.monotonic()
+    restore.dispatched.set()
+    assert emulator.sonar_restore_under_way(runtime) is False
+    # Long after it went out, a stream is no longer the restore's doing.
+    restore.dispatched_at -= emulator.SONAR_RESTORE_SETTLE_SECONDS
+    assert emulator.sonar_restore_under_way(runtime) is None
+
+    # A restore that never went out, and one a click replaced, are over too.
+    assert emulator.queue_sonar_state_restore(runtime)
+    unsent = runtime.current_sonar_request
+    unsent.deadline = 0.0
+    assert emulator.sonar_restore_under_way(runtime) is None
+    assert emulator.queue_sonar_state_restore(runtime)
+    emulator.submit_sonar_request(
+        runtime, emulator.SonarDispatch(False, emulator.time.monotonic() + 15))
+    assert emulator.sonar_restore_under_way(runtime) is None
+
+
+def test_viewer_follows_a_restored_disable_when_the_gls10_restarts_streaming(
+    monkeypatch,
+):
+    """Bench trial: power cut after Disable; images beat the restored Disable."""
+    runtime = emulator.EmulatorRuntime()
+
+    class EngineSocket:
+        """Answer the viewer with the engine's own control loop."""
+
+        def __init__(self):
+            self.sent = []
+
+        def sendto(self, command, _address):
+            self.sent.append(command)
+
+        def recvfrom(self, _size):
+            outer = self
+
+            class Loop:
+                reply = None
+
+                def settimeout(self, _timeout):
+                    pass
+
+                def recvfrom(self, _size):
+                    if self.reply is not None:
+                        runtime.stop.set()
+                        raise socket.timeout
+                    return outer.sent[-1], ("127.0.0.1", 12345)
+
+                def sendto(self, message, _address):
+                    self.reply = message
+
+                def close(self):
+                    pass
+
+            loop = Loop()
+            # One loop serves one command, so it cannot remember the request
+            # that "sonar:status" asks about; that request has gone out.
+            if outer.sent[-1] == b"sonar:status":
+                return b"SENT", ("127.0.0.1", 15)
+            emulator.viewer_control_loop(runtime, loop)
+            runtime.stop.clear()
+            return loop.reply, ("127.0.0.1", 15)
+
+    now = [1.0]
+    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
+    control = EmulatorControlClient(15)
+    control._socket.close()
+    control._socket = EngineSocket()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    now[0] = 2.0
+    assert control.observe_sonar_silence() is None
+    now[0] = 4.5
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert runtime.requested_sonar_enabled is False
+
+    # The GLS10 loses power, restarts streaming, and the engine queues the
+    # user's Disable for the new session.
+    runtime.sessions_started = 2
+    runtime.current_sonar_request.dispatched.set()
+    assert emulator.queue_sonar_state_restore(runtime)
+    restore = runtime.current_sonar_request
+    now[0] = 30.0
+    assert control.observe_sonar_frame() == "restoring_disabled"
+    assert control.current_sonar_enabled is True
+    assert control.pending_sonar_enabled is False
+    assert control.sonar_transition_state == "pending"
+    # The viewer's own Disable replaced the restore and reports for it.
+    assert restore.stale()
+    assert runtime.current_sonar_request.enabled is False
+    assert not runtime.current_sonar_request.restore
+
+    now[0] = 30.6
+    assert control.observe_sonar_frame() is None
+    now[0] = 32.7
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert control.current_sonar_enabled is False
+    assert control.sonar_transition_state == "confirmed"
+
+    # With no restore under way, a resumed stream is still reported as such.
+    now[0] = 60.0
+    assert control.observe_sonar_frame() == "unexpected_stream"
+    assert control.current_sonar_enabled is True
+    assert control.pending_sonar_enabled is None
+    assert control._socket.sent[-1] == b"sonar:restoring"
+
+
 def test_sonar_coordinator_drops_a_request_superseded_while_waiting():
     runtime = emulator.EmulatorRuntime()
     restore = emulator.SonarDispatch(True, float("inf"))

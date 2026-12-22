@@ -154,6 +154,13 @@ class SonarStateTracker:
         """Subclasses resend one transition command without resetting state."""
         raise NotImplementedError
 
+    def _follow_sonar_restore(self) -> bool:
+        """Take over a Disable the engine is restoring; True if one was.
+
+        Only a client behind the engine has a restore to follow.
+        """
+        return False
+
     def _retry_pending_sonar(self, now: float) -> None:
         if (
             self._pending_sonar_enabled is None
@@ -212,6 +219,11 @@ class SonarStateTracker:
                 # eventually took effect, so clear the stale failure.
                 self.sonar_transition_state = "confirmed"
                 return "enabled_confirmed"
+            if self._follow_sonar_restore():
+                # A power-cycled GLS10 restarts streaming before the engine's
+                # restored Disable reaches it. The Disable is now pending, so
+                # the stream stopping confirms it like any other.
+                return "restoring_disabled"
             self.sonar_transition_state = "failed"
             return "unexpected_stream"
         if self.current_sonar_enabled is None:
@@ -577,6 +589,17 @@ class EmulatorControlClient(SonarStateTracker):
         except OSError:
             return b""
         return reply
+
+    def _follow_sonar_restore(self) -> bool:
+        if self._socket is None:
+            return False
+        try:
+            self._socket.sendto(b"sonar:restoring", self._address)
+            reply, _ = self._socket.recvfrom(64)
+        except OSError:
+            return False
+        # This request replaces the engine's restore and reports its outcome.
+        return reply == b"DISABLE" and self.set_sonar_enabled(False)
 
     def _resend_pending_sonar(self, enabled: bool) -> bool:
         if self._socket is None:

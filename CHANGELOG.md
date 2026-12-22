@@ -37,6 +37,9 @@ and can look up historical sidecars in another directory.
   soon after a toggle brought it back in the old state. Nothing is sent if
   the user never toggled the sonar, so a new session never auto-enables it.
   A newer Enable or Disable always replaces a restore still waiting to go out.
+  If the GLS10 restarts streaming before a restored Disable reaches it, the
+  viewer waits for that Disable instead of reporting sonar as enabled over a
+  stream that then stops.
 - Restore the user's range after the GLS10 loses power or reconnects. A
   power-cycled GLS10 restarts at a range it stored earlier, not necessarily
   the latest one, while OpenScope kept showing the range the user had chosen;

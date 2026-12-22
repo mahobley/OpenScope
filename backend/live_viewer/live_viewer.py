@@ -1737,6 +1737,9 @@ def main() -> int:
                 "unexpected_stream": (
                     "Sonar stream resumed unexpectedly; showing live images"
                 ),
+                "restoring_disabled": (
+                    "GLS10 restarted with sonar on; disabling it again"
+                ),
             }.get(sonar_outcome)
             if notice is not None:
                 print(notice)
