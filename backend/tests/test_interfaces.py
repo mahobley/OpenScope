@@ -1067,6 +1067,19 @@ def test_link_carrier_is_only_read_on_linux(monkeypatch):
     assert emulator.link_carrier("lo") in (True, None)
 
 
+def test_new_50224_session_reopens_a_surviving_50227_connection():
+    runtime = emulator.EmulatorRuntime()
+    # After a power cut 50227 is already down: nothing to reopen.
+    assert not emulator.reopen_stale_50227(runtime)
+    assert not runtime.reopen_50227.is_set()
+    # After a short comms gap it may still be open: close it first so no
+    # sonar command goes out on it, then let the worker reconnect.
+    runtime.tcp_50227_ready.set()
+    assert emulator.reopen_stale_50227(runtime)
+    assert not runtime.tcp_50227_ready.is_set()
+    assert runtime.reopen_50227.is_set()
+
+
 def test_new_gls10_session_restores_the_users_range():
     runtime = emulator.EmulatorRuntime()
 

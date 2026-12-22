@@ -24,6 +24,9 @@ and can look up historical sidecars in another directory.
   sends every 30 s. After losing the GLS10 (session lost, or on Linux the
   Ethernet link returning) OpenScope now sends it every second until the
   GLS10 answers.
+  When a new GLS10 control session starts while the TCP 50227 connection
+  from the previous one is still open (a comms gap of about 10 s), reopen
+  it; a carried-over 50227 connection left Enable and Disable unsendable.
 - When the GLS10 is connected but sends no images, say that its sonar is off
   and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
   the previous message pointed at power and Ethernet instead.
