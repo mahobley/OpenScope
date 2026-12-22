@@ -214,3 +214,23 @@ requested ranges, and nonempty video, echogram and requested JPEG output.
 Check the number of range requests and clips against the intended schedule.
 Inspect a frame from each clip with the [offline converter](../../backend/README.md#offline-conversion).
 A short run without a scheduled range change provides no range evidence.
+
+## Unattended overnight run (KA3005P bench)
+
+`gls10_overnight.sh` chains the interruption runner (every automatic
+scenario, twice), qualification stages 1 and 2, and the long recording run
+into one command of about ten hours. Results go to
+`testing_results/overnight-<date>/`, with `overnight.log` listing each phase,
+its exit code and, at the end, every summary. A failed phase does not stop
+the later ones; stage 2 needs a complete stage 1. Before the campaign and
+the long run, a one-trial interruption run enables sonar if the GLS10 kept
+it off, since those runners need it transmitting from the start.
+
+```bash
+sudo -v
+"$SRC/tests/hardware/gls10_overnight.sh"
+```
+
+It needs `SRC` and `CANDIDATE` set and the `dialout` group; `IFACE`
+(default `eno2`) and `LONG_HOURS` (default 4) are optional. Press Ctrl+C once
+to stop: the current runner shuts down cleanly and no later phase starts.
