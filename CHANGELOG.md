@@ -22,6 +22,10 @@ and can look up historical sidecars in another directory.
 - When the GLS10 is connected but sends no images, say that its sonar is off
   and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
   the previous message pointed at power and Ethernet instead.
+- Restore the user's last Enable or Disable after the GLS10 loses power or
+  reconnects. The GLS10 saves its sonar state with a delay, so a power cut
+  soon after a toggle brought it back in the old state. Nothing is sent if
+  the user never toggled the sonar, so a new session never auto-enables it.
 - Restore the user's range after the GLS10 loses power or reconnects. A
   power-cycled GLS10 restarts at a range it stored earlier, not necessarily
   the latest one, while OpenScope kept showing the range the user had chosen;

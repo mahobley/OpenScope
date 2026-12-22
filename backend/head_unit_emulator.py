@@ -154,6 +154,11 @@ class EmulatorRuntime:
     # this discovery exchange before a new 50224 session works: reconnecting
     # without it left TCP 50227 refused and no images (bench, Dec 2026).
     gls_discovery_answered: threading.Event = field(default_factory=threading.Event)
+    # Newest explicit Enable/Disable from the viewer. The GLS10 saves its
+    # sonar state with a delay, so a power cut soon after a toggle brings it
+    # back in the old state; later sessions are told this state again.
+    requested_sonar_enabled: bool | None = None
+    sessions_started: int = 0
 
 
 HEAD_50220 = bytes.fromhex(
@@ -1270,6 +1275,22 @@ def ready_to_reconnect(
     return runtime.gls_discovery_answered.wait(1)
 
 
+# A restored sonar state waits for both control channels; TCP 50227 has
+# come back up to ~8 s after 50224 on the bench.
+SONAR_RESTORE_TIMEOUT_SECONDS = 60.0
+
+
+def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
+    """Re-request the user's last sonar state for a GLS10 session after the first."""
+    if runtime.sessions_started < 2 or runtime.requested_sonar_enabled is None:
+        return False
+    runtime.sonar_requests.put(SonarDispatch(
+        runtime.requested_sonar_enabled,
+        time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
+    ))
+    return True
+
+
 def session_start_range(
     runtime: EmulatorRuntime, startup_range: str | int | None
 ) -> str | int | None:
@@ -1388,6 +1409,11 @@ def tcp_exchange(
                 session_base = int.from_bytes(received[12:16], "little")
                 LOG.info("TCP 50224 session relocation base: 0x%08x",
                          session_base)
+                runtime.sessions_started += 1
+                if queue_sonar_state_restore(runtime):
+                    LOG.info("Restoring requested GLS10 sonar state for the "
+                             "new session: %s", "enabled"
+                             if runtime.requested_sonar_enabled else "disabled")
                 restore_range = session_start_range(runtime, startup_range)
                 if restore_range is not None:
                     range_packet = build_session_range_packet(
@@ -1662,6 +1688,7 @@ def viewer_control_loop(
                         sock.sendto(b"EXPIRED", address)
                         continue
                 enabled = {"enable": True, "disable": False}[raw_value]
+                runtime.requested_sonar_enabled = enabled
                 # Keep the captured 50224-state then 50227-command ordering,
                 # but let a control click survive session startup/reconnect.
                 last_sonar_request = SonarDispatch(enabled, deadline)

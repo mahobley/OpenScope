@@ -882,6 +882,7 @@ def test_viewer_control_loop_uses_supplied_runtime():
 
     assert runtime.sonar_requests.get_nowait().enabled is False
     assert other.sonar_requests.empty()
+    assert runtime.requested_sonar_enabled is False
     assert control_socket.replies == [
         (b"QUEUED", ("127.0.0.1", 12345)),
         (b"QUEUED", ("127.0.0.1", 12345)),
@@ -1022,6 +1023,26 @@ def test_lost_gls10_session_reconnects_only_after_discovery_answer():
     assert not emulator.ready_to_reconnect(runtime, 50224, session_lost=True)
     runtime.gls_discovery_answered.set()
     assert emulator.ready_to_reconnect(runtime, 50224, session_lost=True)
+
+
+def test_later_gls10_sessions_restore_the_users_sonar_state():
+    runtime = emulator.EmulatorRuntime()
+    runtime.requested_sonar_enabled = True
+    runtime.sessions_started = 1
+    # The first session keeps whatever the GLS10 reports: no auto-enable.
+    assert not emulator.queue_sonar_state_restore(runtime)
+    assert runtime.sonar_requests.empty()
+
+    runtime.sessions_started = 2
+    assert emulator.queue_sonar_state_restore(runtime)
+    request = runtime.sonar_requests.get_nowait()
+    assert request.enabled is True
+    assert not request.expired()
+    assert request.deadline > emulator.time.monotonic() + 30
+
+    # Nothing to restore if the user never pressed Enable or Disable.
+    runtime.requested_sonar_enabled = None
+    assert not emulator.queue_sonar_state_restore(runtime)
 
 
 def test_new_gls10_session_restores_the_users_range():
