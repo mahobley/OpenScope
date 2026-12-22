@@ -1232,6 +1232,24 @@ def discovery_50051_loop(
             sock.sendto(reply, (GLS_IP, 50051))
 
 
+# The GLS10 drops a silent head unit after 5-10 s (bench: a 5 s blackout
+# survived, a 10 s one did not). Fail a control connection whose data stays
+# unacknowledged that long, so a power-cycled GLS10 is noticed promptly.
+# Without this, TCP retransmission backoff (about 25, 51, 102 s) decided when
+# the dead connection errored, and recovery took 28-112 s instead of ~25 s.
+CONTROL_DEAD_PEER_SECONDS = 10
+
+
+def bound_unacknowledged_time(sock: socket.socket) -> bool:
+    """Apply CONTROL_DEAD_PEER_SECONDS where the OS supports it (Linux)."""
+    option = getattr(socket, "TCP_USER_TIMEOUT", None)
+    if option is None or platform.system() != "Linux":
+        return False
+    sock.setsockopt(socket.IPPROTO_TCP, option,
+                    int(CONTROL_DEAD_PEER_SECONDS * 1000))
+    return True
+
+
 def session_start_range(
     runtime: EmulatorRuntime, startup_range: str | int | None
 ) -> str | int | None:
@@ -1291,6 +1309,7 @@ def tcp_exchange(
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3)
+            bound_unacknowledged_time(sock)
             sock.bind((HEAD_IP, 0))
             sock.connect((GLS_IP, port))
             LOG.info("Connected to GLS10 TCP %d", port)
@@ -1588,6 +1607,12 @@ def viewer_control_loop(
                     range_value, build_range_packet(range_value), sent
                 ))
                 sock.sendto(b"QUEUED", address)
+                continue
+            elif operation == "session" and raw_value == "status":
+                # Lets the viewer tell "GLS10 connected but not transmitting"
+                # apart from "no GLS10 at all" when no images arrive.
+                ready = get_emulator_status(runtime).control_ready
+                sock.sendto(b"READY" if ready else b"NOT_READY", address)
                 continue
             elif operation == "sonar":
                 if raw_value == "status":

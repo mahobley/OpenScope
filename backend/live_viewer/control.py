@@ -484,6 +484,8 @@ class EmulatorControlClient(SonarStateTracker):
         self._address = ("127.0.0.1", port)
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(0.75)
+        self._session_ready: Optional[bool] = None
+        self._next_session_poll = 0.0
 
     @property
     def connected(self) -> bool:
@@ -544,6 +546,27 @@ class EmulatorControlClient(SonarStateTracker):
         self._accept_sonar_request(enabled, queued=self._queued_protocol)
         print(f"Sonar {value} request accepted; waiting for stream confirmation")
         return True
+
+    SESSION_STATUS_INTERVAL_SECONDS = 1.0
+
+    def gls10_session_ready(self) -> Optional[bool]:
+        """Whether the engine's GLS10 control session is up; cached for 1 s.
+
+        None means unknown (no reply), so callers keep their generic advice.
+        """
+        now = time.monotonic()
+        if now < self._next_session_poll:
+            return self._session_ready
+        self._next_session_poll = now + self.SESSION_STATUS_INTERVAL_SECONDS
+        reply = b""
+        if self._socket is not None:
+            try:
+                self._socket.sendto(b"session:status", self._address)
+                reply, _ = self._socket.recvfrom(64)
+            except OSError:
+                reply = b""
+        self._session_ready = {b"READY": True, b"NOT_READY": False}.get(reply)
+        return self._session_ready
 
     def _sonar_dispatch_status(self) -> bytes:
         if self._socket is None:

@@ -168,18 +168,24 @@ function updateNoSignalState(status) {
   const waiting = state === "waiting";
   const enabling = status.sonar_pending === true;
   const canPromptForEnable = waiting && status.sonar_enabled !== true;
+  // Connected but silent: the GLS10 keeps a disabled sonar across sessions.
+  const connectedButOff = canPromptForEnable && status.gls10_connected === true;
   enableCallout.hidden = !canPromptForEnable;
   enableButton.disabled = enabling;
   enableButton.textContent = enabling ? "Enabling sonar…" : "Enable sonar";
-  empty.querySelector("strong").textContent = waiting
-    ? "No incoming sonar signal"
-    : "Sonar stream has stopped";
-  document.querySelector("#empty-detail").textContent = waiting
-    ? "No decoded sonar frames received yet."
-    : "Trying to re-establish the network connection. The last received frame is shown while it recovers.";
-  document.querySelector("#empty-guidance").textContent = canPromptForEnable
-    ? "Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears."
-    : "Check the sonar power, Ethernet connection, network adapter, and stream setting.";
+  empty.querySelector("strong").textContent = connectedButOff
+    ? "GLS10 connected, sonar is off"
+    : waiting ? "No incoming sonar signal" : "Sonar stream has stopped";
+  document.querySelector("#empty-detail").textContent = connectedButOff
+    ? "The GLS10 is connected but not transmitting. It keeps sonar switched off from an earlier session until it is enabled again."
+    : waiting
+      ? "No decoded sonar frames received yet."
+      : "Trying to re-establish the network connection. The last received frame is shown while it recovers.";
+  document.querySelector("#empty-guidance").textContent = connectedButOff
+    ? "Press Enable sonar to start transmitting."
+    : canPromptForEnable
+      ? "Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears."
+      : "Check the sonar power, Ethernet connection, network adapter, and stream setting.";
 }
 
 function drawHistogram(histogram) {

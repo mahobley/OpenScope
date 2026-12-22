@@ -12,6 +12,13 @@ and can look up historical sidecars in another directory.
 - Validate embedded JPEG checksums during offline conversion and report
   individual failures while continuing through mixed recording folders.
 
+- Reconnect sooner after the GLS10 loses power. On Linux a control
+  connection now fails once the GLS10 has left its data unacknowledged for
+  10 s, instead of waiting for TCP retransmission backoff; bench recovery
+  after a power cut took 28 to 112 s and depended on the cut length.
+- When the GLS10 is connected but sends no images, say that its sonar is off
+  and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
+  the previous message pointed at power and Ethernet instead.
 - Restore the user's range after the GLS10 loses power or reconnects. A
   power-cycled GLS10 restarts at a range it stored earlier, not necessarily
   the latest one, while OpenScope kept showing the range the user had chosen;

@@ -736,6 +736,7 @@ def main() -> int:
 
     last_decoded_frame = None
     web_no_signal_state = None
+    web_gls10_connected = None
     latest_tilt_raw_deg = None
     latest_roll_raw_deg = None
     # Confirmed from known 0°, ±30°, and ±90° positions: device's raw 90°
@@ -1464,7 +1465,7 @@ def main() -> int:
         bpf = f"udp port {args.udp_port}"
 
     def show_no_signal_warning_if_needed() -> None:
-        nonlocal web_no_signal_state
+        nonlocal web_no_signal_state, web_gls10_connected
         handle_web_actions()
         now = time.time()
         previous_frame_time = (
@@ -1527,6 +1528,14 @@ def main() -> int:
                 no_signal_state=no_signal_state,
             )
             web_no_signal_state = no_signal_state
+        if web_viewer is not None and no_signal_state == "waiting":
+            # A GLS10 left with its sonar disabled keeps that state across
+            # sessions: connected, but no images until it is enabled again.
+            probe = getattr(control, "gls10_session_ready", None)
+            connected = probe() if probe is not None else None
+            if connected != web_gls10_connected:
+                web_viewer.state.update_status(gls10_connected=connected)
+                web_gls10_connected = connected
 
         if not display_enabled:
             return

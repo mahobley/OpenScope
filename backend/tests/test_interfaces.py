@@ -927,6 +927,92 @@ def test_viewer_range_request_is_retained_while_control_reconnects():
     assert runtime.requested_range == 40
 
 
+def test_viewer_can_ask_whether_the_gls10_control_session_is_up():
+    class FakeSocket:
+        def __init__(self, runtime):
+            self.runtime = runtime
+            self.replies = []
+            self.calls = 0
+
+        def settimeout(self, _timeout):
+            pass
+
+        def recvfrom(self, _size):
+            self.calls += 1
+            if self.calls == 2:
+                self.runtime.tcp_50224_ready.set()
+                self.runtime.tcp_50227_ready.set()
+            if self.calls <= 2:
+                return b"session:status", ("127.0.0.1", 12345)
+            self.runtime.stop.set()
+            raise socket.timeout
+
+        def sendto(self, message, address):
+            self.replies.append(message)
+
+        def close(self):
+            pass
+
+    runtime = emulator.EmulatorRuntime()
+    control_socket = FakeSocket(runtime)
+    emulator.viewer_control_loop(runtime, control_socket)
+    assert control_socket.replies == [b"NOT_READY", b"READY"]
+
+
+def test_control_client_caches_gls10_session_status(monkeypatch):
+    class FakeSocket:
+        def __init__(self):
+            self.sent = []
+            self.reply = b"READY"
+
+        def sendto(self, command, address):
+            self.sent.append(command)
+
+        def recvfrom(self, _size):
+            if self.reply is None:
+                raise socket.timeout
+            return self.reply, ("127.0.0.1", 15)
+
+    control = EmulatorControlClient(15)
+    control._socket.close()
+    control._socket = fake = FakeSocket()
+    now = [10.0]
+    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
+
+    assert control.gls10_session_ready() is True
+    fake.reply = b"NOT_READY"
+    now[0] = 10.5
+    assert control.gls10_session_ready() is True  # cached for one second
+    assert fake.sent == [b"session:status"]
+    now[0] = 11.0
+    assert control.gls10_session_ready() is False
+    fake.reply = None
+    now[0] = 12.0
+    assert control.gls10_session_ready() is None  # unknown, not "off"
+
+
+def test_control_connections_fail_when_the_gls10_stops_acknowledging(monkeypatch):
+    class FakeSocket:
+        def __init__(self):
+            self.options = []
+
+        def setsockopt(self, *option):
+            self.options.append(option)
+
+    monkeypatch.setattr(emulator.socket, "TCP_USER_TIMEOUT", 18, raising=False)
+    monkeypatch.setattr(emulator.platform, "system", lambda: "Linux")
+    sock = FakeSocket()
+    assert emulator.bound_unacknowledged_time(sock)
+    assert sock.options == [(socket.IPPROTO_TCP, 18, 10000)]
+    # Longer than a 5 s outage the GLS10 rides through, so those keep working.
+    assert emulator.CONTROL_DEAD_PEER_SECONDS >= 10
+
+    monkeypatch.setattr(emulator.platform, "system", lambda: "Darwin")
+    sock = FakeSocket()
+    assert not emulator.bound_unacknowledged_time(sock)
+    assert sock.options == []
+
+
 def test_new_gls10_session_restores_the_users_range():
     runtime = emulator.EmulatorRuntime()
 
@@ -1074,6 +1160,8 @@ def test_browser_viewer_publishes_frames_and_owns_action_queue():
     assert b'!rangeRequestIsHandingOff' in script
     assert b'"Stream stalled"' in script
     assert b'const canPromptForEnable = waiting && status.sonar_enabled !== true' in script
+    assert b'canPromptForEnable && status.gls10_connected === true' in script
+    assert b'"GLS10 connected, sonar is off"' in script
     controller_page = (CONTROLLER_WEB_ROOT / "index.html").read_bytes()
     assert b'allow="fullscreen"' in controller_page
     assert b"allowfullscreen" in controller_page
