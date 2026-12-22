@@ -1045,6 +1045,28 @@ def test_later_gls10_sessions_restore_the_users_sonar_state():
     assert not emulator.queue_sonar_state_restore(runtime)
 
 
+def test_presence_broadcasts_every_second_until_a_lost_gls10_answers():
+    wait_over = emulator.presence_wait_over
+    # Normal: the next record waits for the profile interval (30 s).
+    assert not wait_over(now=1.5, deadline=30.0, last_send=0.0, burst_until=0.0, answered=False)
+    assert wait_over(now=30.0, deadline=30.0, last_send=0.0, burst_until=0.0, answered=False)
+    # GLS10 lost: every second, regardless of the normal deadline.
+    assert not wait_over(now=0.5, deadline=30.0, last_send=0.0, burst_until=60.0, answered=False)
+    assert wait_over(now=1.0, deadline=30.0, last_send=0.0, burst_until=60.0, answered=False)
+    # Burst ends once the GLS10 answers discovery, or after its limit.
+    assert not wait_over(now=1.0, deadline=30.0, last_send=0.0, burst_until=60.0, answered=True)
+    assert not wait_over(now=61.0, deadline=90.0, last_send=60.0, burst_until=60.0, answered=False)
+
+
+def test_link_carrier_is_only_read_on_linux(monkeypatch):
+    monkeypatch.setattr(emulator.platform, "system", lambda: "Darwin")
+    assert emulator.link_carrier("en0") is None
+    monkeypatch.setattr(emulator.platform, "system", lambda: "Linux")
+    assert emulator.link_carrier(None) is None
+    assert emulator.link_carrier("no-such-interface-xyz") is None
+    assert emulator.link_carrier("lo") in (True, None)
+
+
 def test_new_gls10_session_restores_the_users_range():
     runtime = emulator.EmulatorRuntime()
 

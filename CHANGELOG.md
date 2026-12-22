@@ -19,6 +19,11 @@ and can look up historical sidecars in another directory.
   After losing a session, the engine waits for the GLS10 to answer UDP
   50051 discovery before opening the next TCP 50224 session; reconnecting
   without it left TCP 50227 refused and no images.
+  A rebooted GLS10 only comes online about 15 s after it next sees the
+  head unit's UDP 50030 presence record, which the consolidated profile
+  sends every 30 s. After losing the GLS10 (session lost, or on Linux the
+  Ethernet link returning) OpenScope now sends it every second until the
+  GLS10 answers.
 - When the GLS10 is connected but sends no images, say that its sonar is off
   and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
   the previous message pointed at power and Ethernet instead.

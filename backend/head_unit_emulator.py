@@ -159,6 +159,9 @@ class EmulatorRuntime:
     # back in the old state; later sessions are told this state again.
     requested_sonar_enabled: bool | None = None
     sessions_started: int = 0
+    # Set when the GLS10 is lost; the presence loop then broadcasts every
+    # second until the GLS10 answers discovery again.
+    presence_burst: threading.Event = field(default_factory=threading.Event)
 
 
 HEAD_50220 = bytes.fromhex(
@@ -1033,7 +1036,37 @@ def announcement_loop(
         runtime.stop.wait(.1 if runtime.data_sink_active.is_set() else 1)
 
 
-def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
+# A rebooted GLS10 comes online about 15 s after it next sees the UDP 50030
+# head-unit presence record (bench: 8 of 8 full reboots). At the consolidated
+# 30 s interval that wait added up to 30 s to recovery, so broadcast every
+# second after losing the GLS10, as head units do at startup, until it answers.
+PRESENCE_BURST_INTERVAL_SECONDS = 1.0
+PRESENCE_BURST_LIMIT_SECONDS = 60.0
+
+
+def link_carrier(iface: str | None) -> bool | None:
+    """Ethernet carrier from Linux sysfs; None where unavailable."""
+    if not iface or platform.system() != "Linux":
+        return None
+    try:
+        return Path(f"/sys/class/net/{iface}/carrier").read_text().strip() == "1"
+    except (OSError, ValueError):
+        return None
+
+
+def presence_wait_over(
+    now: float, deadline: float, last_send: float,
+    burst_until: float, answered: bool,
+) -> bool:
+    """Whether to send the next presence record."""
+    if now < burst_until and not answered:
+        return now >= last_send + PRESENCE_BURST_INTERVAL_SECONDS
+    return now >= deadline
+
+
+def system_presence_loop(
+    runtime: EmulatorRuntime, head_mac: str, iface: str | None = None
+) -> None:
     """Send the head-unit system record observed throughout healthy sessions."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1044,6 +1077,8 @@ def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
     message = HEAD_50030
     startup_messages = 0 if experiment_is("pres-04-periodic-only") else 10
     messages_sent = 0
+    burst_until = 0.0
+    last_carrier = link_carrier(iface)
     while not runtime.stop.is_set():
         try:
             sock.sendto(message, ("224.0.0.1", 50030))
@@ -1058,7 +1093,28 @@ def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
             30.0 if experiment_is("pres-04-periodic-30s") else 11.75
         )
         startup_messages -= 1
-        runtime.stop.wait(interval)
+        last_send = time.monotonic()
+        deadline = last_send + interval
+        while not runtime.stop.is_set():
+            now = time.monotonic()
+            carrier = link_carrier(iface)
+            if carrier and last_carrier is False:
+                # Link back after a drop: a GLS10 power cut drops it at once.
+                runtime.gls_discovery_answered.clear()
+                runtime.presence_burst.set()
+            if carrier is not None:
+                last_carrier = carrier
+            if runtime.presence_burst.is_set():
+                runtime.presence_burst.clear()
+                if now >= burst_until:
+                    LOG.info("GLS10 lost; sending head-unit presence every "
+                             "second until it answers")
+                burst_until = now + PRESENCE_BURST_LIMIT_SECONDS
+                break
+            if presence_wait_over(now, deadline, last_send, burst_until,
+                                  runtime.gls_discovery_answered.is_set()):
+                break
+            runtime.stop.wait(0.25)
 
 
 def head_service_51000_loop(runtime: EmulatorRuntime) -> None:
@@ -1582,6 +1638,7 @@ def tcp_exchange(
                 if runtime.tcp_50224_ready.is_set():
                     session_lost = True
                     runtime.gls_discovery_answered.clear()
+                    runtime.presence_burst.set()
                 runtime.tcp_50224_ready.clear()
             elif port == 50227:
                 runtime.tcp_50227_ready.clear()
@@ -2391,7 +2448,7 @@ def run_engine(runtime: EmulatorRuntime) -> int:
                              not portable_mode, not portable_mode,
                          ), daemon=True),
         threading.Thread(target=system_presence_loop,
-                         args=(runtime, head_mac), daemon=True),
+                         args=(runtime, head_mac, config.interface), daemon=True),
         threading.Thread(target=head_service_51000_loop,
                          args=(runtime,), daemon=True)
         if not portable_mode else None,
