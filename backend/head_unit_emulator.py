@@ -149,6 +149,11 @@ class EmulatorRuntime:
     # range it stored earlier, not necessarily the latest one, so every new
     # TCP 50224 session is told this range again.
     requested_range: str | int | None = None
+    # Set whenever the GLS10 sends anything on UDP 50051; cleared when an
+    # established TCP 50224 session is lost. A rebooted or reset GLS10 needs
+    # this discovery exchange before a new 50224 session works: reconnecting
+    # without it left TCP 50227 refused and no images (bench, Dec 2026).
+    gls_discovery_answered: threading.Event = field(default_factory=threading.Event)
 
 
 HEAD_50220 = bytes.fromhex(
@@ -1216,6 +1221,7 @@ def discovery_50051_loop(
         if addr[0] != GLS_IP:
             continue
         runtime.gls_seen.set()
+        runtime.gls_discovery_answered.set()
         LOG.info("UDP 50051 from GLS10: %d bytes type=%s", len(data), data[:4].hex())
         if data.startswith(bytes.fromhex("9703")) and not finalize_sent:
             sock.sendto(HEAD_DISCOVERY_FINALIZE, (GLS_IP, 50051))
@@ -1248,6 +1254,20 @@ def bound_unacknowledged_time(sock: socket.socket) -> bool:
     sock.setsockopt(socket.IPPROTO_TCP, option,
                     int(CONTROL_DEAD_PEER_SECONDS * 1000))
     return True
+
+
+def ready_to_reconnect(
+    runtime: EmulatorRuntime, port: int, session_lost: bool
+) -> bool:
+    """Gate a new TCP 50224 session on a fresh UDP 50051 answer.
+
+    Discovery probes run while 50224 is down. After an established session is
+    lost, start the next one only once the GLS10 has answered a probe; waits
+    up to one second per call.
+    """
+    if not session_lost or port != 50224:
+        return True
+    return runtime.gls_discovery_answered.wait(1)
 
 
 def session_start_range(
@@ -1302,10 +1322,16 @@ def tcp_exchange(
         # Healthy capture: first active sink record at 78.484561 and the
         # 50227 SYN at 78.680349 (about 196 ms later).
         runtime.stop.wait(0 if experiment_is("time-03-50227-delay-zero") else .195)
+    session_lost = False
     while not runtime.stop.is_set():
         runtime.gls_seen.wait(1)
         if not runtime.gls_seen.is_set():
             continue
+        if not ready_to_reconnect(runtime, port, session_lost):
+            continue
+        if session_lost:
+            session_lost = False
+            LOG.info("GLS10 answered discovery; reconnecting TCP 50224")
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3)
@@ -1527,6 +1553,9 @@ def tcp_exchange(
             return
         except OSError as exc:
             if port == 50224:
+                if runtime.tcp_50224_ready.is_set():
+                    session_lost = True
+                    runtime.gls_discovery_answered.clear()
                 runtime.tcp_50224_ready.clear()
             elif port == 50227:
                 runtime.tcp_50227_ready.clear()

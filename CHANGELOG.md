@@ -16,6 +16,9 @@ and can look up historical sidecars in another directory.
   connection now fails once the GLS10 has left its data unacknowledged for
   10 s, instead of waiting for TCP retransmission backoff; bench recovery
   after a power cut took 28 to 112 s and depended on the cut length.
+  After losing a session, the engine waits for the GLS10 to answer UDP
+  50051 discovery before opening the next TCP 50224 session; reconnecting
+  without it left TCP 50227 refused and no images.
 - When the GLS10 is connected but sends no images, say that its sonar is off
   and offer Enable sonar. The GLS10 keeps sonar disabled across sessions, and
   the previous message pointed at power and Ethernet instead.

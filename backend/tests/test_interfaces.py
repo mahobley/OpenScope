@@ -1013,6 +1013,17 @@ def test_control_connections_fail_when_the_gls10_stops_acknowledging(monkeypatch
     assert sock.options == []
 
 
+def test_lost_gls10_session_reconnects_only_after_discovery_answer():
+    runtime = emulator.EmulatorRuntime()
+    # First connection and other channels are never gated.
+    assert emulator.ready_to_reconnect(runtime, 50224, session_lost=False)
+    assert emulator.ready_to_reconnect(runtime, 50227, session_lost=True)
+    # A lost 50224 session waits for the GLS10 to answer UDP 50051 again.
+    assert not emulator.ready_to_reconnect(runtime, 50224, session_lost=True)
+    runtime.gls_discovery_answered.set()
+    assert emulator.ready_to_reconnect(runtime, 50224, session_lost=True)
+
+
 def test_new_gls10_session_restores_the_users_range():
     runtime = emulator.EmulatorRuntime()
 
