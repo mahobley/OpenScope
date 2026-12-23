@@ -5,7 +5,7 @@ const error = params.get("error");
 if (error) {
   document.querySelector("#cancel-startup").hidden = true;
   document.querySelector(".mark").remove();
-  document.querySelector("#title").textContent = "OpenScope could not start";
+  document.querySelector("#title").textContent = params.get("title") || "OpenScope could not start";
   document.querySelector("#detail").textContent = error;
   const logPath = document.querySelector("#log-path");
   logPath.textContent = `Diagnostic log: ${params.get("logPath")}`;

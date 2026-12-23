@@ -318,8 +318,21 @@ class ControllerBackend extends EventEmitter {
         }
         this.emit("exit", {code, signal});
         const detail = this.lastErrorLine ? `: ${this.lastErrorLine}` : "";
+        if (this.options.elevated && !this.authorized) {
+          // pkexec reports a dismissed request as 126; osascript as error -128.
+          const cancelled = platform === "linux" ? code === 126
+            : /user cancell?ed|\(-128\)/i.test(this.lastErrorLine ?? "");
+          if (cancelled) {
+            const error = new Error(
+              "Administrator authorization was cancelled, so OpenScope did not start. "
+              + "It needs that permission to set up the sonar Ethernet adapter and to capture sonar packets. "
+              + "Choose Retry and approve the request to continue.",
+            );
+            error.title = "Administrator permission is needed";
+            return finish(error);
+          }
+        }
         if (platform === "linux" && this.options.elevated && !this.authorized) {
-          if (code === 126) return finish(new Error("Administrator authorization was cancelled. Use Retry to try again."));
           if (code === 127) return finish(new Error(
             `Could not authorize the Linux backend. Check that polkit and a desktop authentication agent are running${detail}`,
           ));
