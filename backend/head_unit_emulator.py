@@ -47,6 +47,7 @@ from live_viewer.control import (
 from live_viewer.packets import SonarFrameAssembler, jpeg_dimensions
 from packaging_runtime import FROZEN, bundle_executable, user_data_path
 from network_recovery import create_network_recovery
+from session_stop import watch_stop_file
 
 try:
     from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, ServiceListener, Zeroconf
@@ -2390,9 +2391,14 @@ def run_engine(runtime: EmulatorRuntime) -> int:
     parser.add_argument(
         "--emulator-control-port", type=int, default=0,
         help=argparse.SUPPRESS)
+    parser.add_argument("--stop-file", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: runtime.stop.set())
+    runtime.stop_file = args.stop_file
+    if args.stop_file is not None:
+        # The controller's stop request where it cannot signal this process.
+        watch_stop_file(args.stop_file, runtime.stop)
     global NETWORK_RECOVERY
     if platform.system() in {"Darwin", "Linux"}:
         NETWORK_RECOVERY = create_network_recovery(args.network_state)
@@ -2662,6 +2668,8 @@ def run_engine(runtime: EmulatorRuntime) -> int:
             "--ready-file", str(viewer_ready_file),
             "--emulator-control-port", str(viewer_control_port),
         ])
+        if args.stop_file is not None:
+            viewer_command.extend(("--stop-file", str(args.stop_file)))
         if config.startup_range is not None:
             viewer_command.extend(("--initial-range", str(config.startup_range)))
         if args.web_viewer:
@@ -2756,16 +2764,32 @@ def run_engine(runtime: EmulatorRuntime) -> int:
     LOG.info("Stopping")
     if passive_mac_experiment and threads[0] is not None:
         threads[0].join(timeout=6)
-    if viewer_process is not None and viewer_process.poll() is None:
-        viewer_process.terminate()
-        try:
-            viewer_process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            viewer_process.kill()
-            viewer_process.wait()
+    if viewer_process is not None:
+        stop_viewer(viewer_process, args.stop_file)
     if viewer_ready_file is not None:
         viewer_ready_file.unlink(missing_ok=True)
     return 0
+
+
+def stop_viewer(viewer: subprocess.Popen, stop_file: Path | None) -> None:
+    """Close the viewer, letting it finalize its recordings first."""
+    if viewer.poll() is not None:
+        return
+    if stop_file is not None:
+        # terminate() ends a Windows process at once, in the middle of a
+        # recording. A viewer given this file finalizes its outputs and exits.
+        try:
+            stop_file.touch()
+            viewer.wait(timeout=10)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    viewer.terminate()
+    try:
+        viewer.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        viewer.kill()
+        viewer.wait()
 
 
 def main() -> int:
@@ -2780,13 +2804,8 @@ def main() -> int:
     finally:
         runtime.stop.set()
         viewer = getattr(runtime, "viewer_process", None)
-        if viewer is not None and viewer.poll() is None:
-            viewer.terminate()
-            try:
-                viewer.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                viewer.kill()
-                viewer.wait()
+        if viewer is not None:
+            stop_viewer(viewer, getattr(runtime, "stop_file", None))
         if NETWORK_RECOVERY is not None:
             try:
                 NETWORK_RECOVERY.restore()

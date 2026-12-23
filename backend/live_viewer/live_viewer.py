@@ -45,6 +45,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from packet_io import CaptureError
+from session_stop import watch_stop_file
 
 from live_viewer.echogram import EchogramState
 from live_viewer.pipeline import CapturedFrame, CaptureLoop, LatestFrame
@@ -472,6 +473,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--iface", required=True, help="Network interface, e.g. en0, eth0, Ethernet")
     parser.add_argument("--ready-file", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--stop-file", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--settings-file", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--gls10-ip", help="GLS 10 IP address; enables TCP sonar/range controls")
     parser.add_argument("--control-dry-run", action="store_true", help="Simulate controls and print packets without TCP sends")
@@ -1945,6 +1947,9 @@ def main() -> int:
 
     packet_logger = OtherPacketLogger(args.other_packets_dir) if args.log_other_packets else None
     stop_requested = threading.Event()
+    if args.stop_file is not None:
+        # Windows cannot deliver SIGTERM; the session's stop file stands in.
+        watch_stop_file(args.stop_file, stop_requested)
     previous_sigterm = None
     if threading.current_thread() is threading.main_thread():
         previous_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_requested.set())

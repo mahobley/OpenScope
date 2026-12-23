@@ -21,8 +21,10 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import uuid
 import webbrowser
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -237,6 +239,7 @@ def build_emulator_command(
     viewer_port: int,
     executable: str = sys.executable,
     network_state: Path | None = None,
+    stop_file: Path | None = None,
 ) -> list[str]:
     command = [
         *(bundle_executable("SonarHeadUnitEngine") if FROZEN else
@@ -253,6 +256,8 @@ def build_emulator_command(
         command.append("--debug")
     if network_state is not None:
         command.extend(("--network-state", str(network_state)))
+    if stop_file is not None:
+        command.extend(("--stop-file", str(stop_file)))
     command.extend((
         "--viewer-args",
         "--web-port", str(viewer_port),
@@ -290,6 +295,12 @@ def available_loopback_port(preferred: int) -> int:
     raise RuntimeError("could not find an available viewer port")
 
 
+# Windows cannot signal a process group, and terminate() there ends the engine
+# at once: it never closes the viewer it started, and the viewer never
+# finalizes a recording. Those sessions are asked to stop through a file.
+STOP_FILE_SESSIONS = os.name == "nt"
+
+
 class ControllerState:
     def __init__(self, viewer_port: int, network_state: Path | None = None) -> None:
         self.viewer_port = viewer_port
@@ -297,6 +308,7 @@ class ControllerState:
         self._lock = threading.Lock()
         self._closed = False
         self._process: subprocess.Popen[str] | None = None
+        self._stop_file: Path | None = None
         self._exit_code: int | None = None
         self._message = "Ready to start"
         self._viewer_ready = False
@@ -321,7 +333,14 @@ class ControllerState:
             # engine and retain the previous port.  Pick a free port for
             # every session rather than making that orphan prevent restart.
             self.viewer_port = available_loopback_port(self.viewer_port)
-            command = build_emulator_command(config, self.viewer_port, network_state=self.network_state)
+            self._stop_file = (
+                Path(tempfile.gettempdir()) / f"openscope-stop-{uuid.uuid4().hex}"
+                if STOP_FILE_SESSIONS else None
+            )
+            command = build_emulator_command(
+                config, self.viewer_port, network_state=self.network_state,
+                stop_file=self._stop_file,
+            )
             environment = dict(os.environ)
             environment["PYTHONUNBUFFERED"] = "1"
             self._exit_code = None
@@ -378,7 +397,7 @@ class ControllerState:
             if process is None:
                 raise RuntimeError("No OpenScope session is running")
             self._message = "Stopping OpenScope…"
-            self._terminate_session(process)
+            self._terminate_session(process, self._stop_file)
         threading.Thread(
             target=self._finish_stop,
             args=(process,),
@@ -454,13 +473,15 @@ class ControllerState:
             self._closed = True
             process = self._process
             if process is not None and process.poll() is None:
-                self._terminate_session(process)
+                self._terminate_session(process, self._stop_file)
         if process is not None:
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 self._kill_session(process)
                 process.wait()
+        with self._lock:
+            self._discard_stop_file_locked()
 
     def _capture_output(self, process: subprocess.Popen[str]) -> None:
         if process.stdout is not None:
@@ -509,8 +530,19 @@ class ControllerState:
             self._refresh_locked()
 
     @staticmethod
-    def _terminate_session(process: subprocess.Popen[str]) -> None:
+    def _terminate_session(
+        process: subprocess.Popen[str], stop_file: Path | None = None,
+    ) -> None:
         """Ask the engine and any integrated viewer child to stop together."""
+        if stop_file is not None:
+            try:
+                stop_file.touch()
+                return
+            except OSError:
+                # Without the request only an abrupt stop is left; take the
+                # viewer with the engine rather than leave it running.
+                ControllerState._kill_session(process)
+                return
         if os.name != "nt":
             try:
                 os.killpg(os.getpgid(process.pid), signal.SIGTERM)
@@ -533,7 +565,26 @@ class ControllerState:
                 return
             except OSError:
                 pass
+        else:
+            # kill() ends only the engine; end the viewer it started as well.
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=10, check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
         process.kill()
+
+    def _discard_stop_file_locked(self) -> None:
+        stop_file, self._stop_file = self._stop_file, None
+        if stop_file is not None:
+            try:
+                stop_file.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _refresh_locked(self) -> None:
         if self._process is None:
@@ -541,6 +592,7 @@ class ControllerState:
         result = self._process.poll()
         if result is None:
             return
+        self._discard_stop_file_locked()
         self._exit_code = result
         self._process = None
         self._viewer_ready = False
