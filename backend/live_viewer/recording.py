@@ -157,6 +157,9 @@ class RecordingState:
     segment_started_at: Optional[float] = None
     next_video_frame_at: Optional[float] = None
     clip_index: int = 0
+    # Start of the first clip of the current unbroken recording. A rollover
+    # keeps it, so it times the whole recording rather than one clip.
+    run_started_at: Optional[float] = None
     autosaved_clips: int = 0
     requested: bool = False
     video_enabled: bool = True
@@ -202,18 +205,21 @@ class RecordingState:
         now = time.time()
         auto_active = self.auto_segment_seconds is not None and self.auto_segment_seconds > 0
 
+        rolled_over = False
         if auto_active and self.active and self.segment_started_at is not None:
             if now - self.segment_started_at >= self.auto_segment_seconds:
                 self.stop()
                 self.autosaved_clips += 1
+                rolled_over = True
 
         if (self.requested or auto_active) and not self.active:
-            self.start(frame_size, now)
+            self.start(frame_size, now, continues_run=rolled_over)
         elif not self.requested and not auto_active and self.active:
             self.stop()
 
     @recording_locked
-    def start(self, frame_size: Tuple[int, int], started_at: Optional[float] = None) -> None:
+    def start(self, frame_size: Tuple[int, int], started_at: Optional[float] = None,
+              continues_run: bool = False) -> None:
         if not self.video_enabled and not self.frames_enabled:
             raise ValueError("Select video, JPEG frames with metadata, or both")
         self.clip_index += 1
@@ -232,6 +238,8 @@ class RecordingState:
             self.frames_error = exc
         self.frame_size = frame_size
         self.segment_started_at = time.time() if started_at is None else started_at
+        if not continues_run or self.run_started_at is None:
+            self.run_started_at = self.segment_started_at
         self.next_video_frame_at = self.segment_started_at
         if self.video_enabled:
             # reserve_clip created this file to claim the clip's name.
@@ -341,6 +349,9 @@ class EchogramImageRecordingState:
     active_path: Optional[Path] = None
     segment_started_at: Optional[float] = None
     clip_index: int = 0
+    # Start of the first clip of the current unbroken recording. A rollover
+    # keeps it, so it times the whole recording rather than one clip.
+    run_started_at: Optional[float] = None
     autosaved_clips: int = 0
     requested: bool = False
     active: bool = False
@@ -375,6 +386,7 @@ class EchogramImageRecordingState:
             self.auto_segment_seconds is not None
             and self.auto_segment_seconds > 0
         )
+        rolled_over = False
         if (
             auto_active
             and self.active
@@ -387,18 +399,22 @@ class EchogramImageRecordingState:
                 self.auto_segment_seconds = None
                 return error
             self.autosaved_clips += 1
+            rolled_over = True
         if (self.requested or auto_active) and not self.active:
-            self.start(now)
+            self.start(now, continues_run=rolled_over)
         elif not self.requested and not auto_active and self.active:
             return self.stop()
         return None
 
-    def start(self, started_at: Optional[float] = None) -> None:
+    def start(self, started_at: Optional[float] = None,
+              continues_run: bool = False) -> None:
         self.clip_index += 1
         self.active_path = unique_file(echogram_image_path(self.base_path, self.clip_index))
         self.segment_started_at = (
             time.time() if started_at is None else started_at
         )
+        if not continues_run or self.run_started_at is None:
+            self.run_started_at = self.segment_started_at
         self.columns = []
         self.buffered_bytes = 0
         self.active = True
@@ -428,7 +444,7 @@ class EchogramImageRecordingState:
                         self.auto_segment_seconds = None
                         return error
                     self.autosaved_clips += 1
-                    self.start()
+                    self.start(continues_run=True)
                 self.columns.append(column.copy())
                 self.buffered_bytes += column.nbytes
         except (OSError, RuntimeError, ValueError, cv2.error) as exc:

@@ -985,7 +985,7 @@ def main() -> int:
                     report_recording_error(echogram_error)
                 web_viewer.state.update_status(
                     notice=(
-                        echogram_error or "Echogram PNG capture toggled"
+                        echogram_error or "Echogram capture toggled"
                     )
                 )
             elif action_type == "toggle_echogram_range_crop":
@@ -1724,6 +1724,8 @@ def main() -> int:
                 recording=recording.active,
                 recording_requested=recording.requested,
                 recording_started_at=recording.segment_started_at,
+                recording_total_started_at=recording.run_started_at,
+                recording_clip=recording.clip_index,
                 raw_autosaved_clips=recording.autosaved_clips,
                 autosave_raw=recording.auto_segment_seconds is not None,
                 streaming=True, stream_stalled=False, no_signal_state=None,
@@ -1914,7 +1916,11 @@ def main() -> int:
                 recording_requested=recording.requested,
                 echogram_recording=echogram_recording.active,
                 recording_started_at=recording.segment_started_at,
+                recording_total_started_at=recording.run_started_at,
+                recording_clip=recording.clip_index,
                 echogram_recording_started_at=echogram_recording.segment_started_at,
+                echogram_recording_total_started_at=echogram_recording.run_started_at,
+                echogram_recording_clip=echogram_recording.clip_index,
                 autosave_raw=recording.auto_segment_seconds is not None,
                 autosave_echogram=(
                     echogram_recording.auto_segment_seconds is not None

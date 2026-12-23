@@ -65,6 +65,63 @@ def test_echogram_segments_preserve_every_column_and_bound_memory(tmp_path, budg
     assert state.autosaved_clips > 0
 
 
+def test_autosave_rollover_keeps_the_recording_start_and_counts_clips(tmp_path, monkeypatch):
+    from live_viewer import recording as recording_module
+    from live_viewer.recording import RecordingState
+
+    clock = [1000.0]
+    monkeypatch.setattr(recording_module.time, "time", lambda: clock[0])
+    state = RecordingState(tmp_path / "sonar.mp4", 20.0, "raw video", video_enabled=False,
+                           frames_root=tmp_path / "frames", auto_segment_seconds=30.0)
+    state.sync((2, 3))
+    assert (state.clip_index, state.segment_started_at, state.run_started_at) == (1, 1000.0, 1000.0)
+
+    clock[0] = 1031.0
+    state.sync((2, 3))
+    # The second clip times itself from its own start; the recording as a
+    # whole still counts from the first clip.
+    assert (state.clip_index, state.segment_started_at, state.run_started_at) == (2, 1031.0, 1000.0)
+
+    state.finish()
+    clock[0] = 1100.0
+    state.requested = True
+    state.sync((2, 3))
+    # A recording started afresh is timed from its own first clip.
+    assert (state.clip_index, state.segment_started_at, state.run_started_at) == (3, 1100.0, 1100.0)
+    state.finish()
+
+
+def test_echogram_splits_keep_the_recording_start(tmp_path, monkeypatch):
+    from live_viewer import recording as recording_module
+
+    clock = [2000.0]
+    monkeypatch.setattr(recording_module.time, "time", lambda: clock[0])
+    state = EchogramImageRecordingState(tmp_path / "echogram.png", max_columns=2,
+                                        auto_segment_seconds=30.0)
+    frame = np.zeros((2, 5, 3), dtype=np.uint8)
+    assert state.record(frame) is None
+    assert (state.clip_index, state.run_started_at) == (1, 2000.0)
+
+    clock[0] = 2010.0
+    assert state.record(frame) is None
+    assert state.record(frame) is None
+    # Reaching the size limit starts a new clip of the same recording.
+    assert (state.clip_index, state.segment_started_at, state.run_started_at) == (2, 2010.0, 2000.0)
+
+    clock[0] = 2041.0
+    assert state.record(frame) is None
+    # So does the autosave interval.
+    assert (state.clip_index, state.segment_started_at, state.run_started_at) == (3, 2041.0, 2000.0)
+
+    state.auto_segment_seconds = None
+    assert state.stop() is None
+    clock[0] = 2100.0
+    state.requested = True
+    assert state.record(frame) is None
+    assert (state.clip_index, state.run_started_at) == (4, 2100.0)
+    assert state.stop() is None
+
+
 def test_echogram_rollover_write_failure_disables_recording(tmp_path, monkeypatch):
     state = EchogramImageRecordingState(tmp_path / "echogram.png", max_columns=1)
     state.requested = True

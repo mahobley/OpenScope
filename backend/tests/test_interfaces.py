@@ -1946,7 +1946,7 @@ def test_browser_viewer_publishes_frames_and_owns_action_queue():
     assert b"autosave-minutes" in page
     assert b"stop-autosave" in page
     assert b">Start autosave</button>" in page
-    assert b"Echogram PNG base file" in page
+    assert b"Echogram base file" in page
     assert b"Echogram video" not in page
     assert b"sonar-fullscreen" not in page
     assert b"echogram-fullscreen" not in page
