@@ -19,6 +19,7 @@ import re
 import secrets
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -621,6 +622,17 @@ def _is_loopback(value: str) -> bool:
         return False
 
 
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """Threading HTTP server that binds without looking up a host name."""
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind fills server_name from socket.getfqdn, which
+        # only CGI reads. For 127.0.0.1 macOS answers that with a DNS query,
+        # so a slow or unreachable resolver held startup for seconds.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def _loopback_bind_address(host: str) -> str:
     """Resolve a bind name and reject aliases that reach non-loopback clients."""
     try:
@@ -969,7 +981,7 @@ def main() -> int:
     viewer_port = available_loopback_port(args.viewer_port)
     state = ControllerState(viewer_port, recordings_root.parent / "network-recovery.json")
     auth_token = args.auth_token or secrets.token_urlsafe(32)
-    server: ThreadingHTTPServer
+    server: LoopbackHTTPServer
     handler = _handler_for(
         state,
         allowed_save_root=recordings_root,
@@ -981,7 +993,7 @@ def main() -> int:
         if port != 0 and port == viewer_port:
             port += 1
         try:
-            server = ThreadingHTTPServer((bind_host, port), handler)
+            server = LoopbackHTTPServer((bind_host, port), handler)
             break
         except OSError as exc:
             if exc.errno != errno.EADDRINUSE or port >= 65535:

@@ -2365,6 +2365,22 @@ def test_browser_servers_restrict_unauthenticated_binds_to_loopback():
             raise AssertionError("non-loopback bind should be rejected")
 
 
+@pytest.mark.parametrize("module", [browser_controller, viewer_web])
+def test_loopback_servers_bind_without_a_host_name_lookup(module, monkeypatch):
+    from http.server import BaseHTTPRequestHandler
+
+    def forbid_lookup(*_):
+        raise AssertionError("server startup looked up a host name")
+
+    monkeypatch.setattr(socket, "getfqdn", forbid_lookup)
+    server = module.LoopbackHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    try:
+        assert server.server_name == "127.0.0.1"
+        assert server.server_port == server.server_address[1] != 0
+    finally:
+        server.server_close()
+
+
 def test_controller_token_bootstraps_cookie_and_protects_api(tmp_path):
     class State:
         def status(self):
@@ -2373,7 +2389,7 @@ def test_controller_token_bootstraps_cookie_and_protects_api(tmp_path):
     handler = browser_controller._handler_for(
         State(), allowed_save_root=tmp_path, auth_token="test-token"
     )
-    server = browser_controller.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = browser_controller.LoopbackHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -2412,7 +2428,7 @@ def test_controller_token_bootstraps_cookie_and_protects_api(tmp_path):
 
 def test_viewer_response_allows_only_loopback_frame_ancestors():
     handler = viewer_web._handler_for(BrowserViewerState())
-    server = viewer_web.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = viewer_web.LoopbackHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -2442,7 +2458,7 @@ def test_controller_authenticated_shutdown_endpoint(tmp_path):
         auth_token="test-token",
         shutdown=stopped.set,
     )
-    server = browser_controller.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = browser_controller.LoopbackHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

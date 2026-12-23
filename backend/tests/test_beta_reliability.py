@@ -371,7 +371,7 @@ def test_controller_startup_does_not_traverse_existing_recordings(tmp_path, monk
             raise KeyboardInterrupt
         def server_close(self):
             pass
-    monkeypatch.setattr(controller, 'ThreadingHTTPServer', Server)
+    monkeypatch.setattr(controller, 'LoopbackHTTPServer', Server)
     monkeypatch.setattr('sys.argv', ['controller', '--recordings-root', str(root)])
     assert controller.main() == 0
     assert (archive / 'frame.png').read_bytes() == b'original capture'
