@@ -536,7 +536,9 @@ def run_stage():
     log.touch()
     command = [
         "sudo", "-n", sys.executable, "-u", "backend/browser_controller.py",
-        "--port", "0", "--viewer-port", "0", "--auth-token", TOKEN,
+        # One argument: a token can start with "-", which the controller's
+        # parser would otherwise read as an option and refuse to start.
+        "--port", "0", "--viewer-port", "0", f"--auth-token={TOKEN}",
         "--recordings-root", str(OUTPUT / "recordings"),
     ]
     controller = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,

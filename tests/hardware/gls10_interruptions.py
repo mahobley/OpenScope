@@ -605,7 +605,7 @@ def run(trials):
     log.touch()
     controller = subprocess.Popen(
         ["sudo", "-n", sys.executable, "-u", "backend/browser_controller.py",
-         "--port", "0", "--viewer-port", "0", "--auth-token", camp.TOKEN,
+         "--port", "0", "--viewer-port", "0", f"--auth-token={camp.TOKEN}",
          "--recordings-root", str(camp.OUTPUT / "recordings")],
         cwd=camp.ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         stdin=subprocess.DEVNULL, process_group=0)

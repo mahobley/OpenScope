@@ -55,3 +55,23 @@ def test_campaign_accepts_50227_reopens_only_in_a_clean_sustained_hold(monkeypat
     for counts in ({"50900": 2, "50224": 1, "50227": 10}, {"50900": 1, "50224": 2, "50227": 1},
                    {"50900": 1, "50224": 1}, {"50900": 1, "50224": 1, "50227": 0}):
         assert issues(Counter(counts), True)
+
+
+def test_runners_pass_the_controller_token_as_one_argument():
+    """A random token starts with "-" about once in 64 runs.
+
+    Passed as a separate argument it is read as an option: the controller
+    exits with "argument --auth-token: expected one argument" and the bench
+    run stops before its first trial.
+    """
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[2]
+    for runner in ("gls10_campaign.py", "gls10_interruptions.py", "gls10_long_run.py"):
+        source = (root / "tests/hardware" / runner).read_text()
+        assert '"--auth-token",' not in source and '"--auth-token=' in source, runner
+    controller = [sys.executable, str(root / "backend/browser_controller.py")]
+    accepted = subprocess.run(controller + ["--auth-token=-starts-with-a-dash", "--version"],
+                              capture_output=True, text=True, timeout=60)
+    assert accepted.returncode == 0, accepted.stderr
