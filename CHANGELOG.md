@@ -76,6 +76,24 @@ and can look up historical sidecars in another directory.
   On exFAT drives a single large folder slowed frame saving from about 17 to
   2 frames per second over a four-hour recording.
 - Change the default autosave segment length from 10 to 5 minutes.
+- On Windows, close the viewer and finalize its recordings when a session
+  stops or OpenScope quits. Every stop used to leave
+  `SonarHeadUnitViewer.exe` running. It held files in the install folder,
+  and installing over it left the app unable to start. Read
+  [Updating](docs/KNOWN_ISSUES.md#updating) before replacing 0.1.0.
+- Show whole seconds on the recording timer. While a recording is split
+  into clips it shows the time in the current clip, the clip number used
+  in its file name, and the total recording time.
+- Show the "Sonar disabled" banners when a session starts with the GLS10
+  connected and its sonar off. The Enable sonar button stands alone.
+- Explain a cancelled administrator request on the startup screen, in
+  place of the launcher's raw error.
+- Label echogram outputs "echogram" where the page said "echogram PNG".
+- Start the controller and viewer without a reverse DNS lookup of the
+  loopback address. On macOS a slow resolver delayed startup by seconds.
+- Fetch zlib for the macOS runtime from its GitHub release and link FFmpeg
+  with room for rewritten library paths. Each had stopped a build on a
+  machine without cached sources.
 
 ## 0.1.0 — beta
 

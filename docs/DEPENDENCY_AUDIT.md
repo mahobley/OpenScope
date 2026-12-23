@@ -1,5 +1,39 @@
 # Dependency security review — 2026-10-14
 
+## 0.2.0 recheck — 2026-12-22
+
+`npm audit --package-lock-only` in `desktop/` reports 14 entries: 1
+critical, 7 high and 6 moderate. The lockfile holds the same dependency
+versions as 0.1.0; only its own version number changed, so these are
+advisories published since. The report is
+[dependency-audit/npm-0.2.0-20261222.json](dependency-audit/npm-0.2.0-20261222.json).
+The Python requirements were not audited again for this recheck.
+
+### Accepted for 0.2.0: Electron 44.7.2 (high, shipped)
+
+[GHSA-jr5w-w6x2-84p9](https://github.com/advisories/GHSA-jr5w-w6x2-84p9),
+"Mitigation for compromised eMudhra intermediate certificates", affects
+Electron 44 before 44.9.1. Electron is the one affected package that ships
+in the app.
+
+It is accepted for this release because the desktop shell does not depend
+on web certificate trust: it loads only OpenScope's own pages from
+`127.0.0.1` over HTTP, denies new windows and navigation elsewhere, and has
+no updater. Electron was left unchanged because every platform's candidate
+was built and checked with sonar hardware on 44.7.2.
+
+Raise Electron to 44.9.1 or later in the next release, then rebuild and
+check each platform. Remove this acceptance when that is done.
+
+### Build tooling
+
+The other 13 entries are in packages that run during `npm ci` and
+packaging and are not part of the app: `cross-spawn` (critical); `tar`,
+`undici`, `plist` and the builder packages that depend on them (high); and
+`minimatch`, `semver`, `fast-uri` and the remaining builder packages
+(moderate). As with the sprintf-js finding below, build inputs must stay
+trusted. Recheck them when electron-builder is next upgraded.
+
 Current follow-up: Electron is pinned to 44.7.2 on all platforms. Mac now has a
 rebuilt Python/OpenCV/FFmpeg runtime with patched PNG/TIFF/OpenSSL libraries,
 and a verified DMG. Linux replacement work is recorded in

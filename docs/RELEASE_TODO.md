@@ -5,12 +5,16 @@ alongside this list. Published 0.1.0 packages have separate test evidence.
 
 ## 1. Qualify the candidate on the Raspberry Pi
 
-- [ ] Record the full candidate SHA. Run the [control campaign and long
+- [x] Record the full candidate SHA. Run the [control campaign and long
       recording test](../tests/hardware/README.md) with the same `--commit`.
-- [ ] Record session low-byte coverage for sonar state (`0xf4–0xff`) and
+      Run on `feb5f51e113560ebaaaaa000d0a473197fdd14c0`; see the
+      [validation record](VALIDATION.md).
+- [x] Record session low-byte coverage for sonar state (`0xf4–0xff`) and
       range offsets 12 and 24 (`0xfc–0xff`). Document any gaps.
 - [ ] Check five-minute rollover, repeated frame IDs, USB drive performance,
-      and confirmation after a dropped control connection.
+      and confirmation after a dropped control connection. The overnight run
+      covers rollover and dropped connections. It recorded to the internal
+      disk.
 
 ## 2. Version and recording migration
 
@@ -68,6 +72,8 @@ Windows-only fixes for 0.1.0.
 - [ ] Create a draft GitHub release with the installers and the third-party
       source archives.
 - [ ] State the recording format change prominently in the release notes.
+- [ ] Repeat the Windows [update guidance](KNOWN_ISSUES.md#updating) in the
+      release notes: close OpenScope first, and restart before replacing 0.1.0.
 
 ## Testing with saved recordings
 

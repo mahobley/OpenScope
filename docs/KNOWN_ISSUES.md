@@ -4,13 +4,30 @@ The 0.1.0 packaged apps have been tested with sonar hardware on Apple Silicon Ma
 Windows x64, and Linux x64, including the DEB and AppImage. Intel Macs have not
 been tested. Minimum OS versions and a broader device/firmware compatibility
 matrix remain unqualified. Linux source operation additionally requires libpcap.
+The 0.2.0 candidate was checked with sonar hardware on the same three
+platforms; the [validation record](VALIDATION.md) says what was covered.
+
+## Updating
+
+Stop the session and quit OpenScope before installing another version.
+
+On Windows, restart the computer before replacing 0.1.0. That version left
+`SonarHeadUnitViewer.exe` running each time a session stopped, and the
+installer cannot replace the files it holds. The new installation is then
+incomplete and fails at startup with "Failed to load Python DLL". If that
+has happened, end `SonarHeadUnitViewer.exe` in Task Manager or restart the
+computer, then run the installer again. Version 0.2.0 closes the viewer
+itself, so later updates only need OpenScope to be closed.
 
 ## Range and Disable in 0.2.0
 
 The 0.1.0 beta could ignore range changes for an entire session or fail to
 disable sonar. Version 0.2.0 fixes the range command ID wrap and limits
-queued retries to the confirmation window. Some session values still need
-hardware verification. See [protocol details](PROTOCOL.md#sonar-enabledisable)
+queued retries to the confirmation window. A bench campaign of 60 fresh
+sessions confirmed all 582 range changes and every Disable and Enable. The
+GLS10 chooses each session's values, and it did not offer the low bytes
+`CB`, `F3`, `FB` or `FE` in that campaign, so those remain unverified on
+hardware. See [protocol details](PROTOCOL.md#sonar-enabledisable)
 and [validation](VALIDATION.md).
 
 Confirm range changes on the display. If a change fails, stop recording,

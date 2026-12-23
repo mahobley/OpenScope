@@ -1,11 +1,24 @@
 # Release status
 
-## 0.2.0 candidate
+## 0.2.0 candidate — 2026-12-23
 
-The source version is 0.2.0. The [changelog](../CHANGELOG.md) describes
-the recording migration. The checks workflow targets Ubuntu, macOS and
-Windows. Final package, hardware and source-archive verification is pending.
-See [validation](VALIDATION.md) and the [release checklist](RELEASE_TODO.md).
+The source version is 0.2.0 and the [changelog](../CHANGELOG.md) describes
+the release. The GLS10 bench run, the candidate packages built on all three
+platforms and the maintainer's hardware checks are in the
+[validation record](VALIDATION.md).
+
+Still to do, in the order of the [release checklist](RELEASE_TODO.md):
+
+- the three checks-workflow jobs passing on the commit to be merged;
+- the release packages built from the merge commit on macOS, Windows and
+  Linux, each with its packaged smoke check and strict native notice check;
+- the third-party source and notice ZIPs regenerated on each platform. None
+  has been generated for Linux 0.2.0;
+- the tag and the draft release.
+
+Electron stays at 44.7.2 for this release with one accepted advisory,
+recorded in the [dependency audit](DEPENDENCY_AUDIT.md). The packages are
+unsigned, as for 0.1.0.
 
 ## 0.1.0 checkpoint — 2026-10-15
 

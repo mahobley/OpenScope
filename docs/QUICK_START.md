@@ -47,7 +47,7 @@ installer. Install Npcap separately with WinPcap API compatibility enabled, then
 install and launch OpenScope. Approve the Windows administrator prompt so the
 app can configure the sonar adapter and capture/send network packets.
 
-On Debian/Ubuntu, install the DEB with `sudo apt install ./OpenScope_0.1.0_amd64.deb`,
+On Debian/Ubuntu, install the DEB with `sudo apt install ./OpenScope_0.2.0_amd64.deb`,
 then launch OpenScope from the application menu. Alternatively, make the AppImage
 executable and open it. See [Linux build/install notes](BUILD.md#linux--x64) for
 AppImage runtime requirements. Run the app as your normal user: it requests
@@ -59,6 +59,12 @@ ends, including failed startup. After an interruption, recovery runs before the
 next session. Reconnect a missing adapter and use **Restore network settings** if
 recovery remains pending. Addresses left by older builds without a recovery
 journal must be removed manually; the app reports conflicts before negotiation.
+
+## Updating from an earlier version
+
+Stop the session and quit OpenScope before installing a newer version. On
+Windows, restart the computer first if 0.1.0 is installed; see
+[Updating](KNOWN_ISSUES.md#updating) for the reason and the recovery steps.
 
 ## View and record
 
