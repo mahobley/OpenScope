@@ -128,7 +128,14 @@ without adding authentication.
 
 ## Recorded frame files
 
-Each recorded frame is one `frame_NNNNNN.jpg` in the clip's `frames_…` folder.
+Each recorded frame is one `frame_NNNNNN.jpg` in its clip's own folder inside
+the frames folder. The clip folder is named like the clip's video, for example
+`frames_…/sonar_…_002/`, and is always a new folder: recording again with the
+same output paths adds folders and never writes into an earlier clip's. A clip
+takes a name that is unused for both its video and its folder, so a folder
+always belongs to the video of the same name, including after clips recorded
+as video only or JPEG frames only.
+Snapshots are saved in the frames folder itself.
 It is the JPEG exactly as the GLS10 sent it, with OpenScope's metadata added in
 a JPEG application segment (APP10, identifier `OpenScope`) and repeated after
 the end of the image. Image viewers and libraries ignore both additions.

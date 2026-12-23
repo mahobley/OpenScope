@@ -408,23 +408,212 @@ def test_recovery_removes_only_the_owned_scoped_route(tmp_path, monkeypatch):
 
 
 def test_each_recording_clip_saves_frames_to_its_own_folder(tmp_path):
-    from live_viewer.recording import RecordingState, frames_segment_dir, video_clip_path
+    from live_viewer.recording import RecordingState
 
-    base = tmp_path / 'frames_2026-12-17_223948'
-    assert frames_segment_dir(base, 0) == base
-    assert frames_segment_dir(base, 1) == base
-    assert frames_segment_dir(base, 2) == tmp_path / 'frames_2026-12-17_223948_002'
-    assert frames_segment_dir(base, 16).name.endswith('_016')
-    # Folder suffixes line up with the matching video clip names.
-    video = tmp_path / 'sonar_2026-12-17_223948.mp4'
-    assert video_clip_path(video, 2).stem.endswith('_002')
+    frames = tmp_path / 'frames_2026-12-17_223948'
 
-    recording = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video', video_enabled=False)
-    for value in (10, 20):
+    def jpeg_only():
+        return RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                              video_enabled=False, frames_root=frames)
+
+    def record_clip(recording, value):
         recording.start((2, 3))
-        save_frame_file(frames_segment_dir(base, recording.clip_index), 7,
-                        sonar_jpeg(value, (2, 3)), b'', value)
+        folder = recording.active_frames_dir
+        assert folder.parent == frames and folder.name == recording.active_path.stem
+        save_frame_file(folder, 7, sonar_jpeg(value, (2, 3)), b'', value)
         recording.stop()
-    assert [p.name for p in sorted(tmp_path.glob('frames_*'))] == [base.name, base.name + '_002']
-    for folder in tmp_path.glob('frames_*'):
-        assert len(list(folder.glob('frame_000007.jpg'))) == 1
+        return folder.name
+
+    recording = jpeg_only()
+    assert [record_clip(recording, value) for value in (10, 20)] == ['sonar', 'sonar_002']
+    # Applying the same output paths again restarts the clip counter, and so
+    # does restarting the viewer; frame IDs repeat too. Nothing is mixed.
+    recording.clip_index = 0
+    again = [record_clip(recording, value) for value in (30, 40)]
+    again.append(record_clip(jpeg_only(), 50))
+    assert len(set(again) | {'sonar', 'sonar_002'}) == 5
+    folders = sorted(frames.iterdir())
+    assert len(folders) == 5
+    assert all(len(list(folder.glob('frame_*.jpg'))) == 1 for folder in folders)
+    assert all((folder / 'frame_000007.jpg').exists() for folder in folders)
+
+
+def test_clip_frame_folders_follow_rollover_and_share_their_videos_name(tmp_path, monkeypatch):
+    from live_viewer import recording as recording_module
+    from live_viewer.recording import RecordingState
+
+    class Writer:
+        def write(self, frame):
+            pass
+
+        def release(self):
+            pass
+
+    def open_writer(path, _fps, _size):
+        path.touch()
+        return Writer()
+
+    monkeypatch.setattr(recording_module, 'make_video_writer', open_writer)
+    clock = [1000.0]
+    monkeypatch.setattr(recording_module.time, 'time', lambda: clock[0])
+    frames = tmp_path / 'frames'
+    frame = np.zeros((2, 3, 3), np.uint8)
+
+    def videos():
+        return sorted(p.name for p in tmp_path.glob('sonar*.mp4'))
+
+    def folders():
+        return sorted(p.name for p in frames.iterdir())
+
+    # A JPEG-only clip takes the name "sonar" without writing sonar.mp4.
+    jpeg_only = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                               video_enabled=False, frames_root=frames)
+    jpeg_only.toggle_requested()
+    assert jpeg_only.record(frame) is None
+    assert jpeg_only.finish() is None
+    assert (videos(), folders()) == ([], ['sonar'])
+
+    # Video and JPEG frames, autosaving every five minutes. The first clip
+    # must not write sonar.mp4 beside the earlier clip's sonar/ folder.
+    recording = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                               auto_segment_seconds=300, frames_root=frames)
+    assert recording.record(frame) is None
+    first = recording.active_frames_dir
+    assert (recording.active_path.name, first.name) == ('sonar_002.mp4', 'sonar_002')
+    clock[0] += 299
+    assert recording.record(frame) is None
+    # A changed frames folder applies from the next clip, not mid-clip.
+    recording.frames_root = tmp_path / 'elsewhere'
+    assert recording.record(frame) is None
+    assert recording.active_frames_dir == first
+    recording.frames_root = frames
+    clock[0] += 2
+    assert recording.record(frame) is None
+    # Clip 2 would be sonar_002, which this session's first clip had to take.
+    assert (recording.active_path.name, recording.active_frames_dir.name) == (
+        'sonar_002_002.mp4', 'sonar_002_002')
+    assert recording.finish() is None
+    assert videos() == ['sonar_002.mp4', 'sonar_002_002.mp4']
+    assert folders() == ['sonar', 'sonar_002', 'sonar_002_002']
+    assert not (tmp_path / 'elsewhere').exists()
+
+    # Video only: no frame folder is made, and the video does not take the
+    # name of a folder that holds another clip's frames.
+    video_only = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                                frames_enabled=False, frames_root=frames)
+    video_only.toggle_requested()
+    assert video_only.record(frame) is None
+    assert video_only.active_frames_dir is None
+    assert video_only.finish() is None
+    assert videos() == ['sonar_002.mp4', 'sonar_002_002.mp4', 'sonar_003.mp4']
+    assert folders() == ['sonar', 'sonar_002', 'sonar_002_002']
+
+    # Two writers asking for the same clip never share a name.
+    reserved = [recording_module.reserve_clip(tmp_path / 'sonar.mp4', frames, True, True)
+                for _ in range(2)]
+    assert [(video.name, folder.name) for video, folder in reserved] == [
+        ('sonar_004.mp4', 'sonar_004'), ('sonar_005.mp4', 'sonar_005')]
+
+
+@pytest.fixture
+def fake_video_writer(monkeypatch):
+    from live_viewer import recording as recording_module
+
+    class Writer:
+        def write(self, frame):
+            pass
+
+        def release(self):
+            pass
+
+    def open_writer(path, _fps, _size):
+        path.write_bytes(b'video')
+        return Writer()
+
+    monkeypatch.setattr(recording_module, 'make_video_writer', open_writer)
+
+
+@pytest.mark.parametrize('first,second', [
+    ('video', 'both'), ('both', 'video'), ('video', 'frames'), ('frames', 'video'),
+    ('frames', 'both'), ('both', 'both'),
+])
+def test_recorders_running_at_once_never_share_a_clip_name(
+    tmp_path, fake_video_writer, first, second,
+):
+    """A video only reaches its final name when its clip ends."""
+    from live_viewer.recording import RecordingState
+
+    frames = tmp_path / 'frames'
+    frame = np.zeros((2, 3, 3), np.uint8)
+
+    def recorder(mode):
+        state = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                               video_enabled=mode != 'frames',
+                               frames_enabled=mode != 'video', frames_root=frames)
+        state.toggle_requested()
+        assert state.record(frame) is None
+        return state
+
+    one, two = recorder(first), recorder(second)
+    assert (one.active_path.name, two.active_path.name) == ('sonar.mp4', 'sonar_002.mp4')
+    # Whichever ends first, each keeps the name it claimed for both outputs.
+    for state in (two, one):
+        folder = state.active_frames_dir
+        assert state.finish() is None
+        assert (folder is not None) is state.frames_enabled
+        if folder is not None:
+            assert folder == frames / state.active_path.stem
+        assert state.active_path.exists() is state.video_enabled
+    assert not list(tmp_path.glob('*.inprogress*'))
+    assert sorted(p.name for p in tmp_path.glob('sonar*.mp4')) == [
+        name for mode, name in ((first, 'sonar.mp4'), (second, 'sonar_002.mp4'))
+        if mode != 'frames']
+    assert sorted(p.name for p in frames.iterdir()) == [
+        name for mode, name in ((first, 'sonar'), (second, 'sonar_002'))
+        if mode != 'video']
+
+
+@pytest.mark.parametrize('with_frames', [False, True])
+def test_the_first_clip_in_a_folder_that_does_not_exist_yet_is_recorded(
+    tmp_path, fake_video_writer, with_frames,
+):
+    from live_viewer.recording import RecordingState
+
+    video = tmp_path / 'new' / 'nested' / 'sonar.mp4'
+    frames = tmp_path / 'other' / 'frames'
+    recording = RecordingState(video, 20.0, 'raw video', auto_segment_seconds=300,
+                               frames_root=frames if with_frames else None,
+                               frames_enabled=with_frames)
+    assert recording.record(np.zeros((2, 3, 3), np.uint8)) is None
+    assert recording.active and recording.frames_error is None
+    assert recording.active_frames_dir == (frames / 'sonar' if with_frames else None)
+    assert recording.finish() is None
+    assert [p.name for p in video.parent.iterdir()] == ['sonar.mp4']
+
+
+def test_a_frame_folder_that_cannot_be_made_does_not_stop_the_video(
+    tmp_path, fake_video_writer,
+):
+    from live_viewer.recording import RecordingState
+
+    blocked = tmp_path / 'frames'
+    blocked.write_text('a file where the frames folder should be')
+    frame = np.zeros((2, 3, 3), np.uint8)
+
+    recording = RecordingState(tmp_path / 'sonar.mp4', 20.0, 'raw video',
+                               auto_segment_seconds=300, frames_root=blocked)
+    assert recording.record(frame) is None
+    # Video autosave carries on; the caller reports the frames separately.
+    assert recording.active and recording.auto_segment_seconds == 300
+    assert recording.active_frames_dir is None
+    assert isinstance(recording.frames_error, OSError)
+    assert recording.finish() is None
+    assert [p.name for p in tmp_path.glob('sonar*.mp4')] == ['sonar.mp4']
+
+    # With nothing else to record, the failure does stop the recording.
+    jpeg_only = RecordingState(tmp_path / 'other.mp4', 20.0, 'raw video',
+                               video_enabled=False, frames_root=blocked)
+    jpeg_only.toggle_requested()
+    assert 'recording failed' in jpeg_only.record(frame)
+    assert not jpeg_only.active
+    assert not list(tmp_path.glob('*.inprogress*'))

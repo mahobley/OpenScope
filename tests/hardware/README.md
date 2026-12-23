@@ -113,6 +113,16 @@ previously live stream, the command log, sustained decoded-frame silence,
 no recent image-sized packets, and an active link. Enable requires new
 frames. An accepted request alone earns no pass.
 
+Each control channel must initialize exactly once per trial. The one
+exception is TCP 50227 during the five-minute hold: on the bench that
+connection ended about 30 seconds after each open and OpenScope reopened it,
+ten times per hold, without a stalled frame. The trial still passes when the
+hold keeps its frames, a Disable and an Enable are confirmed after it, and
+cleanup is clean; the summary lists the reopens by trial. Reopens in any other
+trial, a second 50900 or 50224 initialization, a stalled frame or a failed
+post-hold Disable or Enable fail the trial. The engine log records why each
+50227 connection ended (`TCP 50227 connection ended`).
+
 The device chooses the session base. No inspected hardware entry point can
 force an individual low byte. All fresh sessions count toward the staged
 sample and the runner prioritizes the full sweep on rare hits. The offline

@@ -121,6 +121,14 @@ class SonarDispatch:
     # A session restore, which no viewer request is waiting on.
     restore: bool = False
     dispatched_at: float | None = None
+    # The user's request this delivers. Its retries and restores share the
+    # id, so the viewer can report on that request and no other.
+    request_id: int | None = None
+    # Distinguishes this send from every other, including earlier sends of
+    # the same request; set when it is queued.
+    serial: int = 0
+    # For a retry, the serial of the send the viewer asked to have resent.
+    origin: int = 0
 
     def expired(self) -> bool:
         return time.monotonic() >= self.deadline
@@ -167,6 +175,10 @@ class EmulatorRuntime:
     # sonar state with a delay, so a power cut soon after a toggle brings it
     # back in the old state; later sessions are told this state again.
     requested_sonar_enabled: bool | None = None
+    # Id of the request that set requested_sonar_enabled; None with it.
+    requested_sonar_id: int | None = None
+    last_sonar_request_id: int = 0
+    last_sonar_dispatch_serial: int = 0
     sessions_started: int = 0
     # Set when the GLS10 is lost; the presence loop then broadcasts every
     # second until the GLS10 answers discovery again.
@@ -1379,14 +1391,109 @@ def withdraw_stale_50227(runtime: EmulatorRuntime) -> bool:
     return True
 
 
+def _submit_sonar_request_locked(runtime: EmulatorRuntime, request: SonarDispatch) -> None:
+    previous = runtime.current_sonar_request
+    if previous is not None:
+        previous.superseded.set()
+    runtime.last_sonar_dispatch_serial += 1
+    request.serial = runtime.last_sonar_dispatch_serial
+    runtime.current_sonar_request = request
+    runtime.sonar_requests.put(request)
+
+
 def submit_sonar_request(runtime: EmulatorRuntime, request: SonarDispatch) -> None:
     """Queue a sonar request, superseding every earlier one."""
     with runtime.sonar_request_lock:
-        previous = runtime.current_sonar_request
-        if previous is not None:
-            previous.superseded.set()
-        runtime.current_sonar_request = request
-        runtime.sonar_requests.put(request)
+        _submit_sonar_request_locked(runtime, request)
+
+
+class SonarRetrySuperseded(Exception):
+    """A retry asked to resend a send that a newer one has replaced."""
+
+    def __init__(self, serial: int) -> None:
+        super().__init__(serial)
+        self.serial = serial
+
+
+def request_sonar_state(
+    runtime: EmulatorRuntime, enabled: bool, deadline: float,
+    retry_of: int | None = None, observed: int | None = None,
+) -> SonarDispatch | None:
+    """Record the user's newest Enable or Disable and queue it, as one step.
+
+    The state a reconnect restores and the request that delivers it change
+    under one lock; set separately, a restore that read the old state could
+    queue after a newer click and supersede it. ``retry_of`` resends the
+    request with that id, and returns None once a newer request or a retire
+    has replaced it. It also returns None while a session restore of that
+    request has yet to go out: the restore already carries it and may wait
+    longer for the GLS10 than a retry, which would replace it and then expire.
+
+    ``observed`` is the serial of the send the viewer was watching when it
+    asked for the retry. The retry is queued only if that is still the newest
+    send; otherwise SonarRetrySuperseded names the one that is. The viewer
+    asks whether a restore is under way before it retries, but a restore can
+    go out between that answer and the retry. Accepted then, the retry would
+    replace the new session's send and be judged against the deadline of the
+    one the old session swallowed. A retry whose reply was lost left the
+    viewer naming the send before it, so that one is accepted as well.
+    """
+    with runtime.sonar_request_lock:
+        if retry_of is not None and retry_of != runtime.requested_sonar_id:
+            return None
+        if retry_of is not None or observed is not None:
+            current = runtime.current_sonar_request
+            if (current is not None and current.dispatched_at is None
+                    and _restore_under_way(current)):
+                return None
+            if observed is not None and (
+                    current is None
+                    or observed not in (current.serial, current.origin)):
+                raise SonarRetrySuperseded(0 if current is None else current.serial)
+        if retry_of is None:
+            runtime.last_sonar_request_id += 1
+            request_id = runtime.last_sonar_request_id
+        else:
+            request_id = retry_of
+        runtime.requested_sonar_enabled = enabled
+        runtime.requested_sonar_id = request_id
+        request = SonarDispatch(
+            enabled, deadline, request_id=request_id, origin=observed or 0)
+        _submit_sonar_request_locked(runtime, request)
+        return request
+
+
+def retire_sonar_request(
+    runtime: EmulatorRuntime, request_id: int,
+    observed: SonarDispatch | None = None,
+) -> bool:
+    """Stop restoring a request the viewer reports as no longer in effect.
+
+    The viewer gives up on a Disable the GLS10 ignored, or one it could not
+    send, and shows sonar enabled; replaying that Disable at the next
+    reconnect would stop a stream the viewer shows as on. Only the request
+    that set the restored state can retire it, so a late report about an
+    older request leaves a newer one alone.
+
+    ``observed`` is the dispatch the reporting viewer was watching. A restore
+    queued since then is the same request sent again for a new session; a
+    report about the dispatch before it says nothing about that one. A
+    Disable sent just before a reconnect would otherwise time out in the
+    viewer and take the waiting restore with it.
+    """
+    with runtime.sonar_request_lock:
+        if request_id != runtime.requested_sonar_id:
+            return False
+        current = runtime.current_sonar_request
+        if (current is not None and current is not observed
+                and _restore_under_way(current)):
+            return False
+        runtime.requested_sonar_enabled = None
+        runtime.requested_sonar_id = None
+        current = runtime.current_sonar_request
+        if current is not None and current.request_id == request_id:
+            current.superseded.set()
+        return True
 
 
 def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
@@ -1395,22 +1502,23 @@ def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
     A newer request still waiting to go out already carries that state, so
     it is left to deliver it (and report its own result to the viewer).
     """
-    wanted = runtime.requested_sonar_enabled
-    if runtime.sessions_started < 2 or wanted is None:
-        return False
     with runtime.sonar_request_lock:
+        wanted = runtime.requested_sonar_enabled
+        if runtime.sessions_started < 2 or wanted is None:
+            return False
         pending = runtime.current_sonar_request
         if (pending is not None and pending.enabled == wanted
                 and not pending.stale() and not pending.dispatched.is_set()):
             return False
-    submit_sonar_request(runtime, SonarDispatch(
-        wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS, restore=True,
-    ))
-    return True
+        _submit_sonar_request_locked(runtime, SonarDispatch(
+            wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
+            restore=True, request_id=runtime.requested_sonar_id,
+        ))
+        return True
 
 
-def sonar_restore_under_way(runtime: EmulatorRuntime) -> bool | None:
-    """The state a session restore is still delivering, or None.
+def sonar_restore_under_way(runtime: EmulatorRuntime) -> SonarDispatch | None:
+    """The session restore still being delivered, or None.
 
     The viewer asks when images arrive while it shows sonar disabled. Bench:
     a GLS10 power-cycled with sonar disabled restarted streaming, about 11
@@ -1419,14 +1527,16 @@ def sonar_restore_under_way(runtime: EmulatorRuntime) -> bool | None:
     """
     with runtime.sonar_request_lock:
         request = runtime.current_sonar_request
-    if request is None or not request.restore or request.superseded.is_set():
-        return None
+    return request if request is not None and _restore_under_way(request) else None
+
+
+def _restore_under_way(request: SonarDispatch) -> bool:
+    if not request.restore or request.superseded.is_set():
+        return False
     sent_at = request.dispatched_at
     if sent_at is None:
-        return None if request.expired() else request.enabled
-    if time.monotonic() - sent_at < SONAR_RESTORE_SETTLE_SECONDS:
-        return request.enabled
-    return None
+        return not request.expired()
+    return time.monotonic() - sent_at < SONAR_RESTORE_SETTLE_SECONDS
 
 
 def session_start_range(
@@ -1735,6 +1845,11 @@ def tcp_exchange(
                     runtime.presence_burst.set()
                 runtime.tcp_50224_ready.clear()
             elif port == 50227:
+                if runtime.tcp_50227_ready.is_set():
+                    # Bench: this connection ends about 30 s after it opens,
+                    # throughout long sessions. Record which side ends it.
+                    LOG.info("TCP 50227 connection ended (%s: %s); reopening",
+                             type(exc).__name__, exc)
                 runtime.tcp_50227_ready.clear()
             LOG.debug("TCP %d not ready: %s", port, exc)
             runtime.stop.wait(2)
@@ -1831,27 +1946,66 @@ def viewer_control_loop(
                         reply = b"EXPIRED" if last_sonar_request.stale() else b"QUEUED"
                     sock.sendto(reply, address)
                     continue
-                if raw_value == "restoring":
-                    restoring = sonar_restore_under_way(runtime)
-                    sock.sendto({True: b"ENABLE", False: b"DISABLE"}.get(
-                        restoring, b"NONE"), address)
-                    continue
                 now = time.monotonic()
+                if raw_value == "follow-restore":
+                    # The viewer watches the restore itself from here on:
+                    # "sonar:status" now reports on it, with its own deadline.
+                    restore = sonar_restore_under_way(runtime)
+                    if restore is None:
+                        sock.sendto(b"NONE", address)
+                        continue
+                    # Asking again gives the same answer, so a viewer that
+                    # lost this reply can repeat the question. The serial
+                    # tells it which restore it has already followed.
+                    last_sonar_request = restore
+                    last_sonar_address = address
+                    sent_at = restore.dispatched_at
+                    sock.sendto(":".join((
+                        "ENABLE" if restore.enabled else "DISABLE",
+                        str(restore.serial),
+                        "-" if restore.request_id is None else str(restore.request_id),
+                        f"QUEUED:{max(restore.deadline - now, 0.0):.3f}"
+                        if sent_at is None else f"SENT:{max(now - sent_at, 0.0):.3f}",
+                    )).encode("ascii"), address)
+                    continue
+                if raw_value.startswith("retire:"):
+                    retired = retire_sonar_request(
+                        runtime, int(raw_value[7:]),
+                        last_sonar_request if address == last_sonar_address else None,
+                    )
+                    sock.sendto(b"OK" if retired else b"STALE", address)
+                    continue
                 deadline = now + SONAR_DISPATCH_TIMEOUT_SECONDS
+                retry_of = observed = None
                 if raw_value.startswith("retry-"):
-                    raw_value, limit = raw_value[6:].split(":", 1)
-                    deadline = float(limit)
+                    # retry-<enable|disable>:<deadline>[:<id or ->[:<serial>]]
+                    raw_value, *fields = raw_value[6:].split(":")
+                    deadline = float(fields[0])
+                    if len(fields) > 1 and fields[1] != "-":
+                        retry_of = int(fields[1])
+                    if len(fields) > 2:
+                        observed = int(fields[2])
                     if not now < deadline <= now + SONAR_DISPATCH_TIMEOUT_SECONDS:
                         sock.sendto(b"EXPIRED", address)
                         continue
                 enabled = {"enable": True, "disable": False}[raw_value]
-                runtime.requested_sonar_enabled = enabled
                 # Keep the captured 50224-state then 50227-command ordering,
                 # but let a control click survive session startup/reconnect.
-                last_sonar_request = SonarDispatch(enabled, deadline)
+                try:
+                    request = request_sonar_state(
+                        runtime, enabled, deadline, retry_of, observed)
+                except SonarRetrySuperseded as newer:
+                    sock.sendto(f"SUPERSEDED:{newer.serial}".encode("ascii"), address)
+                    continue
+                if request is None:
+                    sock.sendto(b"EXPIRED", address)
+                    continue
+                last_sonar_request = request
                 last_sonar_address = address
-                submit_sonar_request(runtime, last_sonar_request)
-                sock.sendto(b"QUEUED", address)
+                sock.sendto(
+                    f"QUEUED:{request.request_id}:{request.serial}".encode("ascii"),
+                    address,
+                )
                 continue
             else:
                 raise ValueError

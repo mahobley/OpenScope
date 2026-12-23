@@ -27,3 +27,31 @@ def test_unfinished_video_is_not_finalized_output(tmp_path):
     counts, sizes = runpy.run_path(str(script))["recorded_files"](tmp_path)
     assert counts[".inprogress"] == 1
     assert sizes[".mp4"] == 0
+
+
+def test_campaign_accepts_50227_reopens_only_in_a_clean_sustained_hold(monkeypatch):
+    import sys
+    import zoneinfo
+
+    # Windows CI has neither fcntl nor a time zone database; loading the
+    # runner for its verdict helpers must need neither.
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+
+    def no_zones(_key):
+        raise zoneinfo.ZoneInfoNotFoundError("no time zone database")
+
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", no_zones)
+    script = Path(__file__).resolve().parents[2] / "tests/hardware/gls10_campaign.py"
+    issues = runpy.run_path(str(script))["initialization_issues"]
+    once = Counter({"50900": 1, "50224": 1, "50227": 1})
+    reopened = Counter({"50900": 1, "50224": 1, "50227": 10})
+    assert not issues(once, False) and not issues(once, True)
+    # Overnight bench: the five-minute hold saw 50227 initialize 10 times.
+    assert not issues(reopened, True)
+    assert issues(reopened, False) == [
+        "Expected one initialization on each control channel, "
+        "got {'50900': 1, '50224': 1, '50227': 10}"]
+    # The other channels, and a channel that never came up, always fail.
+    for counts in ({"50900": 2, "50224": 1, "50227": 10}, {"50900": 1, "50224": 2, "50227": 1},
+                   {"50900": 1, "50224": 1}, {"50900": 1, "50224": 1, "50227": 0}):
+        assert issues(Counter(counts), True)

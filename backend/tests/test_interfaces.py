@@ -1,6 +1,7 @@
 import importlib
 import http.client
 import json
+import queue
 import socket
 import threading
 from pathlib import Path
@@ -884,7 +885,7 @@ def test_viewer_control_loop_uses_supplied_runtime():
     assert other.sonar_requests.empty()
     assert runtime.requested_sonar_enabled is False
     assert control_socket.replies == [
-        (b"QUEUED", ("127.0.0.1", 12345)),
+        (b"QUEUED:1:1", ("127.0.0.1", 12345)),
         (b"QUEUED", ("127.0.0.1", 12345)),
         (b"SENT", ("127.0.0.1", 12345)),
     ]
@@ -1130,12 +1131,12 @@ def test_engine_reports_a_sonar_restore_until_it_has_settled():
     runtime.requested_sonar_enabled = False
     assert emulator.queue_sonar_state_restore(runtime)
     restore = runtime.sonar_requests.get_nowait()
-    assert emulator.sonar_restore_under_way(runtime) is False
+    assert emulator.sonar_restore_under_way(runtime) is restore
 
     # Sent a moment ago: images from before it took effect may still arrive.
     restore.dispatched_at = emulator.time.monotonic()
     restore.dispatched.set()
-    assert emulator.sonar_restore_under_way(runtime) is False
+    assert emulator.sonar_restore_under_way(runtime) is restore
     # Long after it went out, a stream is no longer the restore's doing.
     restore.dispatched_at -= emulator.SONAR_RESTORE_SETTLE_SECONDS
     assert emulator.sonar_restore_under_way(runtime) is None
@@ -1151,93 +1152,682 @@ def test_engine_reports_a_sonar_restore_until_it_has_settled():
     assert emulator.sonar_restore_under_way(runtime) is None
 
 
-def test_viewer_follows_a_restored_disable_when_the_gls10_restarts_streaming(
-    monkeypatch,
+@pytest.mark.parametrize("newer", [True, False])
+def test_a_restore_paused_mid_queue_cannot_override_a_newer_request(
+    monkeypatch, newer,
 ):
-    """Bench trial: power cut after Disable; images beat the restored Disable."""
+    """The reconnect read the old state; the user's click must still win."""
     runtime = emulator.EmulatorRuntime()
-
-    class EngineSocket:
-        """Answer the viewer with the engine's own control loop."""
-
-        def __init__(self):
-            self.sent = []
-
-        def sendto(self, command, _address):
-            self.sent.append(command)
-
-        def recvfrom(self, _size):
-            outer = self
-
-            class Loop:
-                reply = None
-
-                def settimeout(self, _timeout):
-                    pass
-
-                def recvfrom(self, _size):
-                    if self.reply is not None:
-                        runtime.stop.set()
-                        raise socket.timeout
-                    return outer.sent[-1], ("127.0.0.1", 12345)
-
-                def sendto(self, message, _address):
-                    self.reply = message
-
-                def close(self):
-                    pass
-
-            loop = Loop()
-            # One loop serves one command, so it cannot remember the request
-            # that "sonar:status" asks about; that request has gone out.
-            if outer.sent[-1] == b"sonar:status":
-                return b"SENT", ("127.0.0.1", 15)
-            emulator.viewer_control_loop(runtime, loop)
-            runtime.stop.clear()
-            return loop.reply, ("127.0.0.1", 15)
-
-    now = [1.0]
-    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
-    control = EmulatorControlClient(15)
-    control._socket.close()
-    control._socket = EngineSocket()
-    assert control.observe_sonar_frame() == "stream_detected"
-    assert control.set_sonar_enabled(False)
-    now[0] = 2.0
-    assert control.observe_sonar_silence() is None
-    now[0] = 4.5
-    assert control.observe_sonar_silence() == "disabled_confirmed"
-    assert runtime.requested_sonar_enabled is False
-
-    # The GLS10 loses power, restarts streaming, and the engine queues the
-    # user's Disable for the new session.
     runtime.sessions_started = 2
+    emulator.request_sonar_state(runtime, not newer, float("inf"))
     runtime.current_sonar_request.dispatched.set()
+
+    paused, resume = threading.Event(), threading.Event()
+    submit = emulator._submit_sonar_request_locked
+
+    def pause_the_restore(runtime_, request):
+        if request.restore:
+            paused.set()
+            assert resume.wait(5)
+        submit(runtime_, request)
+
+    monkeypatch.setattr(emulator, "_submit_sonar_request_locked", pause_the_restore)
+    restore_thread = threading.Thread(
+        target=emulator.queue_sonar_state_restore, args=(runtime,))
+    restore_thread.start()
+    assert paused.wait(5)
+
+    clicked = []
+    click_thread = threading.Thread(target=lambda: clicked.append(
+        emulator.request_sonar_state(runtime, newer, float("inf"))))
+    click_thread.start()
+    # The click cannot slip in between the restore's read and its queueing.
+    click_thread.join(.2)
+    assert click_thread.is_alive() and not clicked
+    resume.set()
+    restore_thread.join(5)
+    click_thread.join(5)
+
+    click = clicked[0]
+    assert runtime.current_sonar_request is click and not click.stale()
+    assert runtime.requested_sonar_enabled is newer
+    queued = list(runtime.sonar_requests.queue)
+    restore = queued[-2]
+    assert restore.restore and restore.enabled is not newer and restore.stale()
+
+    # Only the click goes out to the GLS10.
+    coordinator = threading.Thread(
+        target=emulator.sonar_command_coordinator, args=(runtime,))
+    coordinator.start()
+    try:
+        runtime.tcp_50224_ready.set()
+        runtime.tcp_50227_ready.set()
+        request, sent = runtime.sonar_state_commands.get(timeout=2)
+        assert request is click
+        sent.set()
+        request, packet, sent = runtime.sonar_commands.get(timeout=2)
+        assert request is click
+        assert packet == (emulator.ENABLE_SONAR_PACKET if newer
+                          else emulator.DISABLE_SONAR_PACKET)
+        sent.set()
+        assert click.dispatched.wait(2)
+        assert runtime.sonar_state_commands.empty() and runtime.sonar_commands.empty()
+    finally:
+        runtime.stop.set()
+        coordinator.join(timeout=3)
+
+
+def test_a_failure_reported_for_an_older_request_leaves_a_newer_one_active():
+    runtime = emulator.EmulatorRuntime()
+    older = emulator.request_sonar_state(runtime, False, float("inf"))
+    newer = emulator.request_sonar_state(runtime, False, float("inf"))
+    assert older.request_id != newer.request_id
+
+    assert not emulator.retire_sonar_request(runtime, older.request_id)
+    assert runtime.requested_sonar_enabled is False and not newer.stale()
+    # A retry of the older request cannot replace the newer one either.
+    assert emulator.request_sonar_state(
+        runtime, False, float("inf"), retry_of=older.request_id) is None
+    assert runtime.current_sonar_request is newer
+
+    assert emulator.retire_sonar_request(runtime, newer.request_id)
+    assert runtime.requested_sonar_enabled is None and newer.stale()
+    runtime.sessions_started = 2
+    assert not emulator.queue_sonar_state_restore(runtime)
+
+
+def test_a_disable_interrupted_by_a_reconnect_is_still_delivered():
+    runtime = emulator.EmulatorRuntime()
+    runtime.sessions_started = 1
+    # Not yet sent when the session drops: it carries over as it is.
+    click = emulator.request_sonar_state(
+        runtime, False, emulator.time.monotonic() + 15)
+    runtime.sessions_started = 2
+    assert not emulator.queue_sonar_state_restore(runtime)
+    assert runtime.current_sonar_request is click and not click.stale()
+
+    # Sent just before the session drops: the new session is told again,
+    # as the same request.
+    click.dispatched.set()
+    runtime.sessions_started = 3
     assert emulator.queue_sonar_state_restore(runtime)
     restore = runtime.current_sonar_request
-    now[0] = 30.0
+    assert restore.restore and restore.enabled is False
+    assert restore.request_id == click.request_id
+
+
+class EngineLink:
+    """A viewer control socket answered by the engine's real control loop."""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.sent = []
+        self.replies = []
+        self.lose_next_reply = False
+        # Lose the reply to the next command that starts with this.
+        self.lose_reply_to = None
+        # Called with each command before the engine receives it.
+        self.before_send = None
+        self._commands = queue.Queue()
+        self._replies = queue.Queue()
+        link = self
+
+        class EngineSide:
+            def settimeout(self, _timeout):
+                pass
+
+            def recvfrom(self, _size):
+                try:
+                    return link._commands.get(timeout=.02), ("127.0.0.1", 12345)
+                except queue.Empty:
+                    raise socket.timeout from None
+
+            def sendto(self, message, _address):
+                link._replies.put(message)
+
+            def close(self):
+                pass
+
+        self._loop = threading.Thread(
+            target=emulator.viewer_control_loop, args=(runtime, EngineSide()))
+        self._loop.start()
+
+    def sendto(self, command, _address):
+        if self.before_send is not None:
+            self.before_send(command)
+        self.sent.append(command)
+        self._commands.put(command)
+
+    def recvfrom(self, _size):
+        reply = self._replies.get(timeout=2)
+        self.replies.append(reply)
+        lose_this = self.lose_reply_to and self.sent[-1].startswith(self.lose_reply_to)
+        if self.lose_next_reply or lose_this:
+            self.lose_next_reply = False
+            if lose_this:
+                self.lose_reply_to = None
+            raise socket.timeout
+        return reply, ("127.0.0.1", 15)
+
+    def deliver_retries(self, since):
+        """Send each retry the engine has accepted after ``sent[since]``."""
+        for command, reply in zip(self.sent[since:], self.replies[since:]):
+            if command.startswith(b"sonar:retry-") and reply.startswith(b"QUEUED"):
+                self.deliver()
+
+    def deliver(self):
+        """Act as both control channels: send the engine's newest request."""
+        request, sent = self.runtime.sonar_state_commands.get(timeout=2)
+        sent.set()
+        delivered, packet, sent = self.runtime.sonar_commands.get(timeout=2)
+        assert delivered is request
+        sent.set()
+        assert request.dispatched.wait(2)
+        return request, packet
+
+    def close(self):
+        self.runtime.stop.set()
+        self._loop.join(timeout=3)
+
+
+@pytest.fixture
+def engine_viewer(monkeypatch):
+    """An engine runtime, a viewer client wired to it, and their shared clock."""
+    now = [1.0]
+    monkeypatch.setattr("live_viewer.control.time.monotonic", lambda: now[0])
+    runtime = emulator.EmulatorRuntime()
+    runtime.sessions_started = 1
+    control = EmulatorControlClient(15)
+    control._socket.close()
+    link = control._socket = EngineLink(runtime)
+    coordinator = threading.Thread(
+        target=emulator.sonar_command_coordinator, args=(runtime,))
+    coordinator.start()
+    try:
+        yield runtime, control, link, now
+    finally:
+        link.close()
+        coordinator.join(timeout=3)
+
+
+def confirm_disable(runtime, control, link, now):
+    """The user disables a streaming GLS10 and the stream stops."""
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    click, packet = link.deliver()
+    assert packet == emulator.DISABLE_SONAR_PACKET
+    now[0] += 1.0
+    assert control.observe_sonar_silence() is None
+    now[0] += 2.5
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert runtime.requested_sonar_enabled is False
+    return click
+
+
+def reconnect(runtime, *, tcp_50227_up):
+    """The GLS10 loses power and starts a new control session."""
+    runtime.tcp_50227_ready.clear()
+    runtime.sessions_started += 1
+    queued = emulator.queue_sonar_state_restore(runtime)
+    if tcp_50227_up:
+        runtime.tcp_50227_ready.set()
+    return runtime.current_sonar_request if queued else None
+
+
+def test_viewer_follows_a_restore_that_outlasts_its_own_request_deadline(
+    engine_viewer,
+):
+    """Bench trial: power cut after Disable; images beat the restored Disable.
+
+    Here TCP 50227 also stays down for longer than a viewer request may wait.
+    """
+    runtime, control, link, now = engine_viewer
+    click = confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=False)
+
+    now[0] = 10.5
     assert control.observe_sonar_frame() == "restoring_disabled"
     assert control.current_sonar_enabled is True
     assert control.pending_sonar_enabled is False
     assert control.sonar_transition_state == "pending"
-    # The viewer's own Disable replaced the restore and reports for it.
-    assert restore.stale()
-    assert runtime.current_sonar_request.enabled is False
-    assert not runtime.current_sonar_request.restore
+    assert link.sent[-1] == b"sonar:follow-restore"
 
-    now[0] = 30.6
+    # Images keep arriving for longer than a viewer request may wait.
+    while now[0] < 10.5 + emulator.SONAR_DISPATCH_TIMEOUT_SECONDS + 2:
+        now[0] += 0.5
+        assert control.observe_sonar_frame() is None
+    assert control.pending_sonar_enabled is False
+    assert runtime.current_sonar_request is restore and not restore.stale()
+    assert runtime.sonar_commands.empty()
+
+    runtime.tcp_50227_ready.set()
+    sent, packet = link.deliver()
+    assert sent is restore and packet == emulator.DISABLE_SONAR_PACKET
+    now[0] += 0.3
     assert control.observe_sonar_frame() is None
-    now[0] = 32.7
+    # Images a second after it went out: the usual bounded retry, as the
+    # same request.
+    now[0] += 1.1
+    assert control.observe_sonar_frame() is None
+    retry, packet = link.deliver()
+    assert retry.request_id == click.request_id
+    assert packet == emulator.DISABLE_SONAR_PACKET
+    now[0] += 0.3
+    assert control.observe_sonar_silence() is None
+    now[0] += 2.0
     assert control.observe_sonar_silence() == "disabled_confirmed"
     assert control.current_sonar_enabled is False
     assert control.sonar_transition_state == "confirmed"
+    assert runtime.requested_sonar_enabled is False
 
-    # With no restore under way, a resumed stream is still reported as such.
+
+def test_viewer_follows_a_restore_that_went_out_before_the_first_image(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=True)
+    sent, _ = link.deliver()
+    assert sent is restore
+
+    now[0] = 10.2
+    assert control.observe_sonar_frame() == "restoring_disabled"
+    assert control.pending_sonar_enabled is False
+    now[0] = 10.4
+    assert control.observe_sonar_frame() is None
+    now[0] = 12.5
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert control.current_sonar_enabled is False
+    assert runtime.current_sonar_request is restore
+
+
+def test_a_restore_that_expires_unsent_is_reported_and_not_replayed(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=False)
+    now[0] = 10.5
+    assert control.observe_sonar_frame() == "restoring_disabled"
+
+    now[0] = 10.0 + emulator.SONAR_RESTORE_TIMEOUT_SECONDS + 0.1
+    assert control.observe_sonar_frame() == "sonar_dispatch_failed"
+    assert restore.stale()
+    assert control.current_sonar_enabled is True
+    assert control.pending_sonar_enabled is None
+    assert control.sonar_transition_state == "failed"
+    # The viewer shows the live stream, so the next reconnect leaves it on.
+    assert runtime.requested_sonar_enabled is None
+    assert reconnect(runtime, tcp_50227_up=True) is None
+
+
+def test_the_users_own_request_replaces_a_restore_still_waiting_to_go_out(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=False)
+    now[0] = 10.5
+    assert control.observe_sonar_frame() == "restoring_disabled"
+
+    # "Disabling it again" is on screen; the user presses the sonar button.
+    now[0] = 12.0
+    assert control.toggle_sonar()
+    assert restore.stale()
+    assert runtime.requested_sonar_enabled is True
+    assert control.pending_sonar_enabled is True
+    runtime.tcp_50227_ready.set()
+    _, packet = link.deliver()
+    assert packet == emulator.ENABLE_SONAR_PACKET
+    now[0] = 12.5
+    assert control.observe_sonar_frame() == "enabled_confirmed"
+    assert control.current_sonar_enabled is True
+
+
+def test_a_disable_the_gls10_ignores_is_not_replayed_at_the_next_reconnect(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    link.deliver()
+
+    outcomes = set()
+    while now[0] < 1.0 + control.SONAR_REQUEST_TIMEOUT_SECONDS + 1.5:
+        now[0] += 0.5
+        outcomes.add(control.observe_sonar_frame())
+        while not runtime.sonar_commands.empty() or not runtime.sonar_state_commands.empty():
+            link.deliver()
+    assert outcomes == {None, "disable_failed"}
+    assert control.current_sonar_enabled is True
+    assert control.sonar_transition_state == "failed"
+    assert runtime.requested_sonar_enabled is None
+
+    assert reconnect(runtime, tcp_50227_up=True) is None
+    assert runtime.sonar_commands.empty()
+
+
+def test_a_disable_sent_just_before_a_reconnect_is_not_lost(engine_viewer):
+    """The old dispatch times out while its restore still waits for 50227."""
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    click, _ = link.deliver()
+    now[0] += 0.3
+    assert control.observe_sonar_frame() is None
+
+    # The session drops and returns at once, still streaming; TCP 50227
+    # stays down past the viewer's confirmation window for the first send.
+    restore = reconnect(runtime, tcp_50227_up=False)
+    assert restore.restore and restore.request_id == click.request_id
+    outcomes = []
+    while now[0] < 1.3 + control.SONAR_REQUEST_TIMEOUT_SECONDS + 0.5:
+        now[0] += 0.5
+        outcomes.append(control.observe_sonar_frame())
+    assert set(outcomes) == {None, "restoring_disabled"}
+    assert outcomes.count("restoring_disabled") == 1
+    assert runtime.current_sonar_request is restore and not restore.stale()
+    assert runtime.requested_sonar_enabled is False
+    assert control.pending_sonar_enabled is False
+    assert control.sonar_restore_waiting
+
+    runtime.tcp_50227_ready.set()
+    sent, packet = link.deliver()
+    assert sent is restore and packet == emulator.DISABLE_SONAR_PACKET
+    now[0] += 0.3
+    assert control.observe_sonar_frame() is None
+    assert not control.sonar_restore_waiting
+    now[0] += 2.1
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert control.current_sonar_enabled is False
+    assert runtime.requested_sonar_enabled is False
+
+
+def test_a_report_about_the_dispatch_before_a_restore_leaves_the_restore():
+    runtime = emulator.EmulatorRuntime()
+    runtime.sessions_started = 1
+    click = emulator.request_sonar_state(runtime, False, float("inf"))
+    click.dispatched.set()
+    runtime.sessions_started = 2
+    assert emulator.queue_sonar_state_restore(runtime)
+    restore = runtime.current_sonar_request
+
+    # The viewer was watching the click, which timed out.
+    assert not emulator.retire_sonar_request(runtime, click.request_id, click)
+    assert not emulator.retire_sonar_request(runtime, click.request_id)
+    assert runtime.requested_sonar_enabled is False and not restore.stale()
+    # Once it is watching the restore itself, its report counts.
+    assert emulator.retire_sonar_request(runtime, click.request_id, restore)
+    assert runtime.requested_sonar_enabled is None and restore.stale()
+
+
+def test_a_restore_already_sent_is_followed_before_the_old_disable_is_retried(
+    engine_viewer,
+):
+    """A reconnect right after Disable: the restore goes out, then a retry is due.
+
+    The retry belongs to the send the old session swallowed. Letting it take
+    over would judge the new session's Disable against the old deadline, which
+    ends here before two seconds of silence can be seen.
+    """
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    click, _ = link.deliver()
+    now[0] = 1.3
+    assert control.observe_sonar_frame() is None
+    old_deadline = 1.3 + control.SONAR_REQUEST_TIMEOUT_SECONDS
+
+    # The new session keeps streaming. Its Disable goes out just before the
+    # viewer's first retry falls due.
+    restore = reconnect(runtime, tcp_50227_up=True)
+    sent, packet = link.deliver()
+    assert sent is restore and packet == emulator.DISABLE_SONAR_PACKET
+    now[0] = 2.4
+    assert control.observe_sonar_frame() == "restoring_disabled"
+    assert runtime.current_sonar_request is restore and not restore.stale()
+    assert not any(command.startswith(b"sonar:retry-") for command in link.sent)
+
+    # The GLS10 obeys a later retry; images stop 1.5 s before the old deadline.
+    last_image = old_deadline - 1.5
+    while now[0] + 0.5 <= last_image:
+        now[0] += 0.5
+        mark = len(link.sent)
+        assert control.observe_sonar_frame() is None
+        link.deliver_retries(mark)
+    outcomes = []
+    while now[0] < last_image + control.SONAR_CONFIRM_SECONDS + 0.5:
+        now[0] += 0.5
+        mark = len(link.sent)
+        outcomes.append(control.observe_sonar_silence())
+        link.deliver_retries(mark)
+        if outcomes[-1] is not None:
+            break
+    assert now[0] > old_deadline
+    assert outcomes[-1] == "disabled_confirmed" and set(outcomes[:-1]) <= {None}
+    assert control.current_sonar_enabled is False
+    assert runtime.requested_sonar_enabled is False
+    assert runtime.requested_sonar_id == click.request_id
+
+
+def test_a_restore_sent_between_the_viewers_check_and_its_retry_keeps_its_place(
+    engine_viewer,
+):
+    """The viewer asks about a restore, hears "none", and sends its retry.
+
+    The new session's restore goes out between the two. The engine must not
+    let the retry replace it: the retry belongs to the send before, and
+    brings that send's deadline with it.
+    """
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    click, _ = link.deliver()
+    now[0] = 1.3
+    assert control.observe_sonar_frame() is None
+    old_deadline = 1.3 + control.SONAR_REQUEST_TIMEOUT_SECONDS
+    restores = []
+
+    def reconnect_before_the_retry_arrives(command):
+        if command.startswith(b"sonar:retry-") and not restores:
+            restores.append(reconnect(runtime, tcp_50227_up=True))
+            sent, packet = link.deliver()
+            assert sent is restores[0] and packet == emulator.DISABLE_SONAR_PACKET
+
+    link.before_send = reconnect_before_the_retry_arrives
+    now[0] = 2.4
+    assert control.observe_sonar_frame() is None
+    restore, = restores
+    assert link.sent[-2] == b"sonar:follow-restore" and link.replies[-2] == b"NONE"
+    assert link.sent[-1].startswith(b"sonar:retry-disable:")
+    assert link.replies[-1] == f"SUPERSEDED:{restore.serial}".encode("ascii")
+    assert runtime.current_sonar_request is restore and not restore.stale()
+
+    # At its next check the viewer finds the restore and follows it. Images
+    # stop 1.5 s before the old deadline, too late for the old send to be
+    # confirmed, in time for the new one.
+    last_image = old_deadline - 1.5
+    outcomes = []
+    while now[0] + 0.5 <= last_image:
+        now[0] += 0.5
+        mark = len(link.sent)
+        outcomes.append(control.observe_sonar_frame())
+        link.deliver_retries(mark)
+    assert [outcome for outcome in outcomes if outcome] == ["restoring_disabled"]
+    outcomes = []
+    while now[0] < last_image + control.SONAR_CONFIRM_SECONDS + 0.5:
+        now[0] += 0.5
+        mark = len(link.sent)
+        outcomes.append(control.observe_sonar_silence())
+        link.deliver_retries(mark)
+        if outcomes[-1] is not None:
+            break
+    assert now[0] > old_deadline
+    assert outcomes[-1] == "disabled_confirmed" and set(outcomes[:-1]) <= {None}
+    assert control.current_sonar_enabled is False
+    assert runtime.requested_sonar_enabled is False
+    assert runtime.requested_sonar_id == click.request_id
+
+
+def test_a_retry_whose_reply_was_lost_does_not_block_the_next_retry(engine_viewer):
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.observe_sonar_frame() == "stream_detected"
+    assert control.set_sonar_enabled(False)
+    click, _ = link.deliver()
+    now[0] = 1.3
+    assert control.observe_sonar_frame() is None
+
+    # The engine queues the first retry; the viewer never hears that it did,
+    # so its next retry still names the send before.
+    link.lose_reply_to = b"sonar:retry-"
+    now[0] = 2.4
+    assert control.observe_sonar_frame() is None
+    first_retry, _ = link.deliver()
+    assert first_retry.origin == click.serial
+    now[0] = 2.6
+    assert control.observe_sonar_frame() is None
+    now[0] = 3.7
+    assert control.observe_sonar_frame() is None
+    assert link.sent[-1].endswith(f":{click.request_id}:{click.serial}".encode("ascii"))
+    second_retry, packet = link.deliver()
+    assert second_retry is not first_retry
+    assert second_retry.request_id == click.request_id
+    assert packet == emulator.DISABLE_SONAR_PACKET
+    assert link.replies[-1] == (
+        f"QUEUED:{click.request_id}:{second_retry.serial}".encode("ascii"))
+
+
+def test_an_enable_retry_refused_for_a_restore_resends_that_restore(engine_viewer):
+    runtime, control, link, now = engine_viewer
+    runtime.tcp_50224_ready.set()
+    runtime.tcp_50227_ready.set()
+    assert control.set_sonar_enabled(True)
+    click, packet = link.deliver()
+    assert packet == emulator.ENABLE_SONAR_PACKET
+    now[0] = 1.3
+    assert control.observe_sonar_silence() is None
+
+    restore = reconnect(runtime, tcp_50227_up=True)
+    sent, _ = link.deliver()
+    assert sent is restore
+    now[0] = 2.4
+    assert control.observe_sonar_silence() is None
+    assert link.replies[-1] == f"SUPERSEDED:{restore.serial}".encode("ascii")
+    assert runtime.current_sonar_request is restore
+
+    # The GLS10 ignored the restored Enable too; the next retry resends it.
+    now[0] = 3.5
+    assert control.observe_sonar_silence() is None
+    retry, packet = link.deliver()
+    assert retry.request_id == click.request_id and retry.origin == restore.serial
+    assert packet == emulator.ENABLE_SONAR_PACKET
+    now[0] = 3.8
+    assert control.observe_sonar_frame() == "enabled_confirmed"
+
+
+def test_a_lost_reply_about_a_restore_does_not_cancel_the_disable(engine_viewer):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=False)
+
+    # The engine answers, but the viewer never gets the answer.
+    now[0] = 10.2
+    link.lose_next_reply = True
+    assert control.observe_sonar_frame() is None
+    assert link.sent[-1] == b"sonar:follow-restore"
+    assert control.current_sonar_enabled is False
+    assert control.sonar_transition_state == "confirmed"
+    assert runtime.requested_sonar_enabled is False
+    assert runtime.current_sonar_request is restore and not restore.stale()
+
+    # The next image asks again and gets the same answer.
+    now[0] = 10.3
+    assert control.observe_sonar_frame() == "restoring_disabled"
+    assert control.sonar_restore_waiting
+    assert not any(command.startswith(b"sonar:retire") for command in link.sent)
+
+    runtime.tcp_50227_ready.set()
+    sent, packet = link.deliver()
+    assert sent is restore and packet == emulator.DISABLE_SONAR_PACKET
+    now[0] = 10.6
+    assert control.observe_sonar_frame() is None
+    now[0] = 12.7
+    assert control.observe_sonar_silence() == "disabled_confirmed"
+    assert control.current_sonar_enabled is False
+    assert runtime.requested_sonar_enabled is False
+
+
+def test_an_engine_that_never_answers_about_a_restore_is_not_waited_on_forever(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 60.0
+    outcomes = []
+    for _ in range(control.RESTORE_QUERY_ATTEMPTS):
+        link.lose_next_reply = True
+        outcomes.append(control.observe_sonar_frame())
+    assert outcomes == [None, None, "unexpected_stream"]
+    assert control.current_sonar_enabled is True
+
+
+def test_a_followed_restore_that_fails_is_not_followed_again(engine_viewer):
+    runtime, control, link, now = engine_viewer
+    confirm_disable(runtime, control, link, now)
+    now[0] = 10.0
+    restore = reconnect(runtime, tcp_50227_up=True)
+    link.deliver()
+    now[0] = 10.2
+    assert control.observe_sonar_frame() == "restoring_disabled"
+
+    # The GLS10 ignores it and every retry; images never stop.
+    outcomes = set()
+    while now[0] < 10.2 + control.SONAR_REQUEST_TIMEOUT_SECONDS + 1.0:
+        now[0] += 0.5
+        outcomes.add(control.observe_sonar_frame())
+        while not runtime.sonar_commands.empty() or not runtime.sonar_state_commands.empty():
+            link.deliver()
+    # The engine keeps naming the same restore; the viewer took it up once.
+    assert outcomes == {None, "disable_failed"}
+    assert control.current_sonar_enabled is True
+    assert control.pending_sonar_enabled is None
+    assert runtime.requested_sonar_enabled is None
+
+
+def test_a_stream_that_resumes_by_itself_retires_the_confirmed_disable(
+    engine_viewer,
+):
+    runtime, control, link, now = engine_viewer
+    click = confirm_disable(runtime, control, link, now)
+
+    # No reconnect and no restore: the GLS10 just starts sending again.
     now[0] = 60.0
     assert control.observe_sonar_frame() == "unexpected_stream"
     assert control.current_sonar_enabled is True
     assert control.pending_sonar_enabled is None
-    assert control._socket.sent[-1] == b"sonar:restoring"
+    assert link.sent[-2:] == [
+        b"sonar:follow-restore",
+        f"sonar:retire:{click.request_id}".encode("ascii"),
+    ]
+    assert runtime.requested_sonar_enabled is None
+    assert reconnect(runtime, tcp_50227_up=True) is None
 
 
 def test_sonar_coordinator_drops_a_request_superseded_while_waiting():
@@ -2183,6 +2773,11 @@ def test_disable_is_confirmed_by_stream_silence_or_rejected_by_continued_frames(
 
         control._accept_sonar_request(False)
         now[0] = 18.0
+        # No engine is listening, so the question "is a restore on its way?"
+        # goes unanswered; the request stays open until asking has failed
+        # RESTORE_QUERY_ATTEMPTS times.
+        assert control.observe_sonar_frame() is None
+        assert control.observe_sonar_frame() is None
         assert control.observe_sonar_frame() == "disable_failed"
         assert control.current_sonar_enabled is True
         assert control.pending_sonar_enabled is None
@@ -2479,7 +3074,8 @@ def test_queued_retries_share_the_original_confirmation_deadline(monkeypatch):
     control._socket.close()
     sock = control._socket = Mock()
     sock.recvfrom.side_effect = [(reply, None) for reply in (
-        b"QUEUED", b"SENT", b"QUEUED", b"SENT", b"QUEUED", b"QUEUED", b"EXPIRED")]
+        b"QUEUED", b"SENT", b"NONE", b"QUEUED", b"SENT", b"NONE", b"QUEUED",
+        b"QUEUED", b"EXPIRED", b"NONE")]
     control.observe_sonar_frame()
     assert control.set_sonar_enabled(False)
     for second in (11.0, 12.0, 13.0, 14.0, 15.0):
@@ -2489,8 +3085,13 @@ def test_queued_retries_share_the_original_confirmation_deadline(monkeypatch):
     assert control.observe_sonar_frame() == "disable_failed"
     assert control.pending_sonar_enabled is None
     assert [call.args[0] for call in sock.sendto.call_args_list] == [
-        b"sonar:disable", b"sonar:status", b"sonar:retry-disable:16.0",
-        b"sonar:status", b"sonar:retry-disable:16.0", b"sonar:status", b"sonar:status",
+        # Before each retry and before giving up: has a reconnect made the
+        # engine send this Disable again?
+        b"sonar:disable", b"sonar:status",
+        b"sonar:follow-restore", b"sonar:retry-disable:16.0", b"sonar:status",
+        b"sonar:follow-restore", b"sonar:retry-disable:16.0", b"sonar:status",
+        b"sonar:status",
+        b"sonar:follow-restore",
     ]
 
 
@@ -2515,4 +3116,4 @@ def test_emulator_does_not_extend_retry_lifetime(monkeypatch):
     request = runtime.sonar_requests.get_nowait()
     assert request.enabled and request.deadline == 12.0
     assert runtime.sonar_requests.empty()
-    assert [call.args[0] for call in sock.sendto.call_args_list] == [b"EXPIRED", b"QUEUED"]
+    assert [call.args[0] for call in sock.sendto.call_args_list] == [b"EXPIRED", b"QUEUED:1:1"]

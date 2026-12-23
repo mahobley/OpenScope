@@ -741,10 +741,16 @@ async function refresh() {
     document.querySelector("#reverse-tilt").classList.toggle("active", status.tilt_reversed === true);
     document.querySelector("#reverse-roll").classList.toggle("active", status.roll_reversed === true);
     const sonarToggle = document.querySelector("#sonar-toggle");
-    sonarToggle.textContent = sonarPending === false ? "Disabling sonar…"
-      : (sonarPending === true ? "Enabling sonar…"
-        : (status.sonar_enabled === true ? "Disable sonar" : "Enable sonar"));
-    sonarToggle.disabled = sonarPending === true || sonarPending === false;
+    // After a reconnect OpenScope sends the user's Disable again, which can
+    // wait up to a minute for the GLS10. Until it goes out the user may
+    // replace it; pressing the button then asks for Enable.
+    const restoreWaiting = status.sonar_restore_waiting === true;
+    sonarToggle.textContent = restoreWaiting ? "Keep sonar on"
+      : (sonarPending === false ? "Disabling sonar…"
+        : (sonarPending === true ? "Enabling sonar…"
+          : (status.sonar_enabled === true ? "Disable sonar" : "Enable sonar")));
+    sonarToggle.disabled = !restoreWaiting
+      && (sonarPending === true || sonarPending === false);
     const displayEnabled = status.display_enabled !== false;
     const displayToggle = document.querySelector("#display-toggle");
     displayToggle.textContent = displayEnabled ? "Hide display" : "Show display";

@@ -1,5 +1,21 @@
 # Release validation
 
+## 0.2.0 recording migration with real recordings — 2026-12-22
+
+Checked on Linux x86_64 with the pinned backend requirements.
+
+- 21 frames from five field recordings made with 0.1.0, at 15, 40 and 100 ft,
+  each a `*_raw_rotated.png` with its `*_theta.csv`. The 0.2.0 converter and
+  the converter from the `v0.1.0` tag wrote pixel-identical 900-by-900 fan
+  PNGs for every frame, in both the orange and gray colour schemes (42
+  pairs). Directory mode with `--metadata-dir` also converted all 21.
+- Eight JPEG frames sampled across one five-minute clip of the four-hour
+  bench recording made with commit `fd85912`. The converter read the embedded
+  angle table from each and wrote a fan image and a contact sheet; the fans
+  were inspected by eye. The frame format has not changed since that commit.
+
+No frame recorded by the final candidate has been converted yet.
+
 ## 0.2.0 source candidate — 2026-12-21
 
 Local checks on macOS Apple Silicon used Python 3.12 and the pinned backend

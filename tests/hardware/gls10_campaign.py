@@ -1,7 +1,6 @@
 """Exercise OpenScope's local UI APIs against the attached GLS10."""
 import argparse
 import collections
-import fcntl
 import hashlib
 import csv
 import json
@@ -32,7 +31,6 @@ BASE_RE = re.compile(r"session relocation base: 0x([0-9a-f]+)")
 PACKET_RE = re.compile(r"Set GLS10 range to (\S+) ft using base=0x([0-9a-f]+) packet=([0-9a-f]+)")
 REPORT_RE = re.compile(r"GLS10 frame-reported range: ([0-9.]+) ft \(nearest setting: (\S+)\)")
 INIT_RE = re.compile(r"TCP (50900|50224|50227) initialization response: (\d+) bytes")
-PACIFIC = ZoneInfo("America/Los_Angeles")
 RANGES = ("min", 7, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70,
           75, 80, 90, 100, 110, 120, 135, 150, 175, 200)
 STATUS_KEYS = ("streaming", "sonar_enabled", "sonar_pending", "sonar_transition",
@@ -47,7 +45,9 @@ TRIALS = []
 
 
 def stamp():
-    return datetime.now(PACIFIC).isoformat(timespec="seconds")
+    # Looked up on use, not at import: Windows has no time zone database,
+    # and the verdict helpers in this module are unit-tested there.
+    return datetime.now(ZoneInfo("America/Los_Angeles")).isoformat(timespec="seconds")
 
 
 def event(kind, **details):
@@ -88,6 +88,24 @@ def capture(proc):
             log.write(f"{stamp()} {line.replace(TOKEN, '[redacted]')}")
 
 
+def initialization_issues(port_counts, reopens_allowed):
+    """Judge how often each control channel initialized during one trial.
+
+    Every channel initializes exactly once. The exception is TCP 50227 in a
+    trial with the five-minute hold: the GLS10 bench closed that connection
+    about 30 s after each open and OpenScope reopened it (overnight run, Dec
+    2026: 10 initializations per hold, no stalled frame). Those reopens are
+    accepted only when ``reopens_allowed``: the hold kept its frames, Disable
+    and Enable were confirmed after it, and cleanup was clean.
+    """
+    counts = dict(port_counts)
+    if reopens_allowed and counts.get("50227", 0) > 1:
+        counts["50227"] = 1
+    if counts != {"50900": 1, "50224": 1, "50227": 1}:
+        return [f"Expected one initialization on each control channel, got {dict(port_counts)}"]
+    return []
+
+
 def update_summary(phase):
     complete = [t for t in TRIALS if t["outcome"] in ("pass", "fail")]
     passed = sum(t["outcome"] == "pass" for t in complete)
@@ -123,6 +141,8 @@ def update_summary(phase):
         "490-trial projection pending completion of stage 1",
         "Disable retries per trial (expected while the GLS10 stops streaming): "
         + str(dict(sorted(collections.Counter(t.get("disable_retries", 0) for t in complete).items()))),
+        "TCP 50227 reopens by trial (accepted only in a clean five-minute hold): "
+        + str({t["trial"]: t["tcp50227_reopens"] for t in TRIALS if t.get("tcp50227_reopens")}),
         "",
         "Unexpected behavior and unresolved observations",
     ]
@@ -416,6 +436,13 @@ class Trial:
 
             result, latest = self.wait_for(sustained, 305, "sustained_stream")
             self.save("sustained_stream", result, start, latest)
+            if result == "pass" and not STOP.is_set():
+                # TCP 50227 carries Enable and Disable and may have reopened
+                # during the hold; show that sonar control still works.
+                self.limit = max(self.limit, time.monotonic() + 75)
+                state = self.transition(False, "disable_after_hold", latest)
+                if state.get("sonar_enabled") is False and not STOP.is_set():
+                    self.transition(True, "enable_after_hold", state)
 
     def cleanup(self):
         interrupted = STOP.is_set()
@@ -468,8 +495,12 @@ class Trial:
             issues.append("Multiple 50224 initializations during one trial")
         port_counts = collections.Counter(port for port, size in INIT_RE.findall(log)
                                           if int(size) >= (16 if port == "50224" else 1))
-        if port_counts != {"50900": 1, "50224": 1, "50227": 1}:
-            issues.append(f"Expected one initialization on each control channel, got {dict(port_counts)}")
+        outcomes = {r["action"]: r["outcome"] for r in checks}
+        hold_was_clean = not issues and all(
+            outcomes.get(action) == "pass"
+            for action in ("sustained_stream", "disable_after_hold", "enable_after_hold"))
+        self.info["tcp50227_reopens"] = max(0, port_counts["50227"] - 1)
+        issues.extend(initialization_issues(port_counts, hold_was_clean))
         issues.extend(f"{r['action']} target={r['target']}: {r['outcome']} "
                       f"(range={r['range']}, note={r['notice']})"
                       for r in checks if r["outcome"] != "pass")
@@ -481,7 +512,12 @@ class Trial:
                          base_low=None if low is None else f"{low:02X}", exercised=exercised,
                          issues=issues, raw_log=f"trial-{self.number:04d}.log",
                          disable_outcome=next((r["outcome"] for r in checks if r["action"] == "disable"), "skipped"),
-                         disable_retries=log.count("Sonar disable still pending; retrying"))
+                         # The most any one Disable needed; a trial with the
+                         # hold sends a second Disable after it.
+                         disable_retries=max(
+                             (request.count("Sonar disable still pending; retrying")
+                              for request in log.split("Sonar disable request accepted")[1:]),
+                             default=0))
         TRIALS.append(self.info)
         event("trial_end", **self.info)
         progress(f"trial {self.number} {result}; base low={self.info['base_low']}; "
@@ -594,6 +630,9 @@ def main():
     version = {"commit": commit, "interface": INTERFACE, "gap_seconds": GAP,
                "single_trial": args.one,
                "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    # Imported here: the verdict helpers above are unit-tested on Windows,
+    # which has no fcntl.
+    import fcntl
     with (DIRECTORY / "campaign.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

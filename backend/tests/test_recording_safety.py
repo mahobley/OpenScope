@@ -119,33 +119,77 @@ def test_controller_force_cleanup_targets_session_group(monkeypatch):
         state.start(None)
 
 
+def controller_startup_report(process, stderr_lines, waited, stderr_reader=None):
+    """Describe a controller that never reported ready, without its token.
+
+    A controller that is still running is stopped with SIGABRT where that
+    exists: started with PYTHONFAULTHANDLER, it then writes every thread's
+    stack to stderr, which shows what startup was waiting on.
+    """
+    import re
+
+    exit_code = process.poll()
+    if exit_code is None:
+        if os.name == "nt":
+            process.kill()
+        else:
+            process.send_signal(signal.SIGABRT)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+    if stderr_reader is not None:
+        stderr_reader.join(timeout=5)
+    stderr = re.sub(r"token=[^\s&\"']+", "token=<redacted>", "".join(stderr_lines)[-6000:])
+    state = "still running" if exit_code is None else f"exited with code {exit_code}"
+    return (f"controller did not report ready within {waited:.1f} s ({state}); "
+            f"stderr:\n{stderr or '<empty>'}")
+
+
 @pytest.mark.parametrize("stop", ["lifetime", pytest.param("sigterm", marks=pytest.mark.skipif(
     os.name == "nt", reason="Windows terminate() does not deliver a catchable SIGTERM"))])
 def test_running_controller_exits_cleanly_without_http_shutdown(tmp_path, stop):
     import queue
     import threading
     import sys
+    import time
     from pathlib import Path
 
     lifetime = tmp_path / "backend.alive"
     lifetime.touch()
+    started = time.monotonic()
     process = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve().parents[1] / "browser_controller.py"),
          "--port", "0", "--viewer-port", "0", "--recordings-root", str(tmp_path),
          "--desktop-lifetime-file", str(lifetime), "--desktop-parent-pid", str(os.getpid())],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env=dict(os.environ, PYTHONFAULTHANDLER="1"),
     )
     try:
         readiness = queue.Queue()
         threading.Thread(target=lambda: readiness.put(process.stdout.readline()), daemon=True).start()
-        assert readiness.get(timeout=10).startswith("SONAR_CONTROLLER_READY ")
+        # Read stderr as it arrives: an unread pipe that fills would block
+        # the controller, and a startup that fails needs its output shown.
+        stderr_lines = []
+        stderr_reader = threading.Thread(
+            target=lambda: stderr_lines.extend(iter(process.stderr.readline, "")), daemon=True)
+        stderr_reader.start()
+        try:
+            ready = readiness.get(timeout=10)
+        except queue.Empty:
+            ready = ""
+        if not ready.startswith("SONAR_CONTROLLER_READY "):
+            pytest.fail(controller_startup_report(
+                process, stderr_lines, time.monotonic() - started, stderr_reader))
         if stop == "lifetime":
             lifetime.unlink()
         else:
             process.terminate()
-        stdout, stderr = process.communicate(timeout=10)
-        assert process.returncode == 0, stderr
+        assert process.wait(timeout=10) == 0, "".join(stderr_lines)
+        stderr_reader.join(timeout=5)
     finally:
         if process.poll() is None:
             process.kill()
-            process.communicate(timeout=5)
+            process.wait(timeout=5)
+        process.stdout.close()
+        process.stderr.close()

@@ -38,8 +38,19 @@ and can look up historical sidecars in another directory.
   the user never toggled the sonar, so a new session never auto-enables it.
   A newer Enable or Disable always replaces a restore still waiting to go out.
   If the GLS10 restarts streaming before a restored Disable reaches it, the
-  viewer waits for that Disable instead of reporting sonar as enabled over a
-  stream that then stops.
+  viewer waits for that Disable, with the restore's own 60-second allowance,
+  instead of reporting sonar as enabled over a stream that then stops.
+  The viewer also looks for that Disable before it retries or gives up on
+  one of its own sent just before the reconnect, and asks the engine again
+  when the answer is lost instead of treating silence as "no restore".
+  The engine resends a request for the viewer only while the send the
+  viewer was watching is still the newest, so a retry of an earlier send
+  cannot replace a restore that went out in the meantime.
+  A Disable the GLS10 ignored, one that could not be sent, and one after
+  which the stream resumed by itself are no longer restored at the next
+  reconnect: the viewer shows sonar enabled in those cases, and a replayed
+  Disable would stop that stream. A restore can no longer replace an Enable
+  or Disable requested while it was being queued.
 - Restore the user's range after the GLS10 loses power or reconnects. A
   power-cycled GLS10 restarts at a range it stored earlier, not necessarily
   the latest one, while OpenScope kept showing the range the user had chosen;
@@ -57,8 +68,11 @@ and can look up historical sidecars in another directory.
   `_warp_metadata.txt` and `_theta.csv` files are no longer written, so a
   recording has one file per frame instead of three. The image is no longer
   rotated. See "Recorded frame files" in `backend/README.md`.
-- Save recorded frames in a separate folder for each recording clip
-  (`frames_…`, `frames_…_002`, …) instead of one folder for the whole session.
+- Save recorded frames in a separate folder for each recording clip, inside
+  the frames folder and named like the clip's video (`frames_…/sonar_…/`,
+  `frames_…/sonar_…_002/`, …), instead of one folder for the whole session.
+  Each clip folder is new, including after output paths are reapplied or the
+  viewer restarts with the same paths.
   On exFAT drives a single large folder slowed frame saving from about 17 to
   2 frames per second over a four-hour recording.
 - Change the default autosave segment length from 10 to 5 minutes.

@@ -17,8 +17,9 @@ alongside this list. Published 0.1.0 packages have separate test evidence.
 - [x] Set desktop and lockfile versions to 0.2.0 and use that version in
       source and notice archive names.
 - [x] Describe the breaking recording change in the changelog.
-- [ ] Compare a real 0.1.0 recording with its historical fan output and
-      inspect a new JPEG and its conversion.
+- [x] Compare a real 0.1.0 recording with its historical fan output and
+      inspect a new JPEG and its conversion. See the
+      [validation record](VALIDATION.md).
 
 ## 3. Documentation
 

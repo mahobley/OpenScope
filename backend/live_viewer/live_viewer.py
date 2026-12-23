@@ -84,7 +84,6 @@ from live_viewer.packets import SonarFrameAssembler, parse_chunk_header
 from live_viewer.recording import (
     EchogramImageRecordingState,
     RecordingState,
-    frames_segment_dir,
 )
 from live_viewer.rate import RecentFrameRate
 from live_viewer.state import (
@@ -620,6 +619,7 @@ def main() -> int:
         auto_segment_seconds=autosave_seconds if args.autosave_raw else None,
         video_enabled=not args.no_save_video,
         frames_enabled=save_recorded_frames,
+        frames_root=args.frames_dir,
     )
     echogram_recording = EchogramImageRecordingState(
         args.record_echogram,
@@ -708,6 +708,9 @@ def main() -> int:
             no_signal_state="waiting",
             sonar_enabled=getattr(control, "current_sonar_enabled", None),
             sonar_pending=getattr(control, "pending_sonar_enabled", None),
+            sonar_restore_waiting=getattr(
+                control, "sonar_restore_waiting", False
+            ),
             sonar_requested=getattr(control, "last_requested_sonar_enabled", None),
             sonar_transition=getattr(control, "sonar_transition_state", "unknown"),
         )
@@ -1114,6 +1117,7 @@ def main() -> int:
                     args.record_echogram = echogram_path
                     args.frames_dir = snapshot_path
                     recording.base_path = raw_path
+                    recording.frames_root = snapshot_path
                     recording.clip_index = 0
                 echogram_recording.base_path = echogram_path
                 echogram_recording.clip_index = 0
@@ -1307,6 +1311,9 @@ def main() -> int:
                                 control, "current_sonar_enabled", None
                             ),
                             sonar_pending=requested,
+                            sonar_restore_waiting=getattr(
+                                control, "sonar_restore_waiting", False
+                            ),
                             sonar_requested=getattr(
                                 control, "last_requested_sonar_enabled", None
                             ),
@@ -1483,6 +1490,7 @@ def main() -> int:
         if sonar_outcome is not None:
             notice = {
                 "disabled_confirmed": "Sonar disabled; image stream stopped",
+                "restoring_disabled": "GLS10 reconnected; disabling sonar again",
                 "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "enable_failed": (
                     "Warning: sonar failed to enable after repeated attempts"
@@ -1500,6 +1508,9 @@ def main() -> int:
                         ),
                         sonar_pending=getattr(
                             control, "pending_sonar_enabled", None
+                        ),
+                        sonar_restore_waiting=getattr(
+                            control, "sonar_restore_waiting", False
                         ),
                         sonar_requested=getattr(
                             control, "last_requested_sonar_enabled", None
@@ -1575,6 +1586,9 @@ def main() -> int:
                     no_signal_state=no_signal_state,
                     sonar_enabled=getattr(control, "current_sonar_enabled", None),
                     sonar_pending=getattr(control, "pending_sonar_enabled", None),
+                    sonar_restore_waiting=getattr(
+                        control, "sonar_restore_waiting", False
+                    ),
                     sonar_requested=getattr(
                         control, "last_requested_sonar_enabled", None
                     ),
@@ -1671,8 +1685,11 @@ def main() -> int:
                 report_recording_error(recording_error)
             if recording.frames_enabled and recording.active:
                 try:
+                    if recording.active_frames_dir is None:
+                        raise recording.frames_error or ValueError(
+                            "no frame folder was reserved for this clip")
                     save_frame_file(
-                        frames_segment_dir(args.frames_dir, recording.clip_index),
+                        recording.active_frames_dir,
                         frame_id, jpg, prejpg, capture_time=captured_at,
                         temperature_c=latest_temperature_c,
                         tilt_degrees=latest_tilt_raw_deg,
@@ -1738,7 +1755,7 @@ def main() -> int:
                     "Sonar stream resumed unexpectedly; showing live images"
                 ),
                 "restoring_disabled": (
-                    "GLS10 restarted with sonar on; disabling it again"
+                    "GLS10 reconnected with sonar on; disabling it again"
                 ),
             }.get(sonar_outcome)
             if notice is not None:
@@ -1750,6 +1767,9 @@ def main() -> int:
                         ),
                         sonar_pending=getattr(
                             control, "pending_sonar_enabled", None
+                        ),
+                        sonar_restore_waiting=getattr(
+                            control, "sonar_restore_waiting", False
                         ),
                         sonar_requested=getattr(
                             control, "last_requested_sonar_enabled", None
@@ -1871,6 +1891,9 @@ def main() -> int:
                 ),
                 sonar_pending=getattr(
                     control, "pending_sonar_enabled", None
+                ),
+                sonar_restore_waiting=getattr(
+                    control, "sonar_restore_waiting", False
                 ),
                 sonar_requested=getattr(
                     control, "last_requested_sonar_enabled", None
