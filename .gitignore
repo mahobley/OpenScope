@@ -11,6 +11,7 @@ garmin_out/
 *.jpg
 *.png
 !desktop/assets/icons/*.png
+!desktop/assets/icon-master.png
 *.pcapng
 .vscode/
 frames_2026*/
