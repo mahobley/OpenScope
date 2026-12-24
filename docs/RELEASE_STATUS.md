@@ -1,23 +1,32 @@
 # Release status
 
-## 0.2.0 candidate — 2026-12-23
+## 0.2.0 release — 2026-12-24
 
-The source version is 0.2.0 and the [changelog](../CHANGELOG.md) describes
-the release. The GLS10 bench run, the candidate packages built on all three
-platforms and the maintainer's hardware checks are in the
-[validation record](VALIDATION.md).
+The release packages were built on 2026-12-24 from the merge commit
+`5307eef37e4809c48690f63d3d5d77b7b777b1bd`, which the tag `v0.2.0` names.
+The [changelog](../CHANGELOG.md) describes the release. The
+[validation record](VALIDATION.md) holds the checks made on these packages,
+the maintainer's hardware checks and the GLS10 bench run.
 
-Still to do, in the order of the [release checklist](RELEASE_TODO.md):
+Done since the candidate of 2026-12-23:
 
-- the three checks-workflow jobs passing on the commit to be merged;
-- the release packages built from the merge commit on macOS, Windows and
-  Linux, each with its packaged smoke check and strict native notice check;
-- the third-party source and notice ZIPs regenerated on each platform from
-  the merge commit. Those made so far, on all three platforms, came from
-  uncommitted files and say so on their first page;
-- an independent review of the Linux archives, which the macOS and Windows
-  archives have had;
-- the tag and the draft release.
+- the three checks-workflow jobs passed on the merge commit;
+- the release packages were built from a clean checkout of it on macOS,
+  Windows and Linux. Each passed its packaged check and the strict native
+  notice check;
+- the third-party source and notice ZIPs were made again on each platform.
+  Each source archive names the merge commit, and none is marked as made
+  from uncommitted files;
+- the Linux archives had a fifth independent review. It found them fit to
+  publish and suggested four corrections, which were made before the merge:
+  D-Bus carries every licence text its notice points to, Qt's test and
+  example files are no longer collected as notices, the licensing guide's
+  library replacement steps say what differs on Windows and Linux, and the
+  `third_party` README names the one macOS recipe file the Linux archive
+  keeps. The published Linux archives differ from the reviewed ones in
+  those four places and their first page only. They were not reviewed again;
+- the maintainer checked each release package with the sonar;
+- the tag `v0.2.0`.
 
 Electron stays at 44.7.2 for this release with one accepted advisory,
 recorded in the [dependency audit](DEPENDENCY_AUDIT.md). The packages are
