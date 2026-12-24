@@ -1,5 +1,51 @@
 # Release validation
 
+## 0.2.0 release packages — 2026-12-24
+
+The published packages were built from a clean checkout of
+`5307eef37e4809c48690f63d3d5d77b7b777b1bd`, the commit tagged `v0.2.0`. The
+checks workflow passed on that commit on Ubuntu, macOS 15 and Windows 2022:
+the Python suite, the desktop suite and the source backend smoke check.
+
+| Package | Built on | Build | SHA-256 |
+| --- | --- | --- | --- |
+| `OpenScope-0.2.0-arm64.dmg` | macOS 15.6.1, Apple Silicon, Node 26.8.2 | `551977340958` | `571c8c43f4329f6c4df43d2fff43fa0450449c5954babec1c3391c6d4cabac8b` |
+| `OpenScope Setup 0.2.0.exe` | Windows 11 x64, Node 24.19.0 | `e4e3b562c87d` | `ec0e5ce88bb140bf339148e37c538cfa5af0694a19a26f66b1f0536d5a151815` |
+| `OpenScope-0.2.0.AppImage` | Ubuntu 24.04.5 x64, Node 22.22.3 | `551977340958` | `3df5f79bf093421df1ed6e83332514584364f8ba61c7818da06280593c26267a` |
+| `OpenScope_0.2.0_amd64.deb` | same build as the AppImage | `551977340958` | `222d518acc4cdaad99d516dd927bd99bfde71129e80c5457d1c477ee21b459f4` |
+
+Every package bundles Python 3.12.15 and Electron 44.7.2. GitHub lists the
+Windows installer as `OpenScope.Setup.0.2.0.exe`. The build identifier is a
+digest of the application source as it sits on the build machine, so the
+Windows value differs from the other two for the same commit.
+
+On the machine that built it, each package passed:
+
+- a clean `npm ci`;
+- the media check that the backend build runs (FFV1 AVI/MKV, H.264
+  MP4/M4V, JPEG and PNG);
+- the packaged lifecycle smoke check, which on macOS is part of the package
+  verification that `npm run build:mac` ends with;
+- the strict native notice check, with no entry left to review;
+- on Linux and Windows, the desktop suite: 79 passed on Linux; 76 passed
+  and 3 skipped on Windows.
+
+Each source archive names the commit above and none is marked as made from
+uncommitted files. The checkouts were still clean after the builds.
+
+| Source archive | SHA-256 |
+| --- | --- |
+| `OpenScope-0.2.0-mac-arm64-third-party-sources.zip` | `f5d8c951a6466d53f0280f4a7f90555fb750da33acb5bf559b3b4c9ab8ac625b` |
+| `OpenScope-0.2.0-win-x64-third-party-sources.zip` | `2cdf94684973bf2ed47cf90971f1dd0f50b4d2a3920076f309f39d42a4fa5bf5` |
+| `OpenScope-0.2.0-linux-x64-third-party-sources.zip` | `dd995326b0d849e4ae11e799631e2bfcb4ac9601ade4cab6991ae920e50d41b1` |
+
+Not covered:
+
+- No sonar session with these packages is recorded here. The hardware
+  checks below were made on the candidate packages.
+- The desktop suite was not run again on the Mac for this build. It passed
+  there before the merge (79 tests).
+
 ## 0.2.0 candidate qualification — 2026-12-22 and 23
 
 ### GLS10 bench run
