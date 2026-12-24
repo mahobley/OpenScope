@@ -6,7 +6,7 @@ The release packages were built on 2026-12-24 from the merge commit
 `5307eef37e4809c48690f63d3d5d77b7b777b1bd`, which the tag `v0.2.0` names.
 The [changelog](../CHANGELOG.md) describes the release. The
 [validation record](VALIDATION.md) holds the checks made on these packages,
-the GLS10 bench run and the hardware checks made on the candidate packages.
+the maintainer's hardware checks and the GLS10 bench run.
 
 Done since the candidate of 2026-12-23:
 
@@ -25,6 +25,7 @@ Done since the candidate of 2026-12-23:
   `third_party` README names the one macOS recipe file the Linux archive
   keeps. The published Linux archives differ from the reviewed ones in
   those four places and their first page only. They were not reviewed again;
+- the maintainer checked each release package with the sonar;
 - the tag `v0.2.0`.
 
 Electron stays at 44.7.2 for this release with one accepted advisory,

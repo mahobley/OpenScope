@@ -4,7 +4,7 @@ The 0.1.0 packaged apps have been tested with sonar hardware on Apple Silicon Ma
 Windows x64, and Linux x64, including the DEB and AppImage. Intel Macs have not
 been tested. Minimum OS versions and a broader device/firmware compatibility
 matrix remain unqualified. Linux source operation additionally requires libpcap.
-The 0.2.0 candidate was checked with sonar hardware on the same three
+The 0.2.0 packages were checked with sonar hardware on the same three
 platforms; the [validation record](VALIDATION.md) says what was covered.
 
 ## Updating

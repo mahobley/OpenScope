@@ -39,10 +39,13 @@ uncommitted files. The checkouts were still clean after the builds.
 | `OpenScope-0.2.0-win-x64-third-party-sources.zip` | `2cdf94684973bf2ed47cf90971f1dd0f50b4d2a3920076f309f39d42a4fa5bf5` |
 | `OpenScope-0.2.0-linux-x64-third-party-sources.zip` | `dd995326b0d849e4ae11e799631e2bfcb4ac9601ade4cab6991ae920e50d41b1` |
 
+The maintainer reports that the packaged-app checks in section 6 of the
+[release checklist](RELEASE_TODO.md) passed with a GLS10 on these packages
+on all three platforms. The results of the individual checks were not
+written down, and no logs from those sessions were reviewed for this record.
+
 Not covered:
 
-- No sonar session with these packages is recorded here. The hardware
-  checks below were made on the candidate packages.
 - The desktop suite was not run again on the Mac for this build. It passed
   there before the merge (79 tests).
 

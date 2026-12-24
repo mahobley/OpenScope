@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — beta
+## 0.2.0
 
 **Breaking recording change.** Tools that expect rotated PNGs and separate
 metadata must adapt to unrotated JPEGs with embedded metadata. The

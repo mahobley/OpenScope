@@ -28,7 +28,7 @@ alongside this list. Published 0.1.0 packages have separate test evidence.
 ## 3. Documentation
 
 - [x] Update quick start, known issues and hardware instructions.
-- [ ] Add final platform, hardware and installer evidence to the release records.
+- [x] Add final platform, hardware and installer evidence to the release records.
 
 ## 4. Check the final candidate on macOS, Windows and Linux
 
@@ -55,14 +55,14 @@ Windows-only fixes for 0.1.0.
 
 ## 6. Check each packaged app with the sonar
 
-- [ ] Connect and view live sonar and the echogram.
-- [ ] Change range in several fresh sessions. The original fault affected about
+- [x] Connect and view live sonar and the echogram.
+- [x] Change range in several fresh sessions. The original fault affected about
       one session in five, so a single session proves little.
-- [ ] Enable and disable the sonar, and confirm the device actually stops.
-- [ ] Record in each format (video only, JPEG frames only, both) to an exFAT
+- [x] Enable and disable the sonar, and confirm the device actually stops.
+- [x] Record in each format (video only, JPEG frames only, both) to an exFAT
       external drive, then stop and confirm the files are finalized.
-- [ ] Open a recorded frame in an ordinary image viewer.
-- [ ] Convert a recorded frame folder with
+- [x] Open a recorded frame in an ordinary image viewer.
+- [x] Convert a recorded frame folder with
       `backend/live_viewer/warp_polar_to_xy.py`.
 
 ## 7. Release

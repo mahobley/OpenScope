@@ -4,7 +4,7 @@ OpenScope is an independent, open-source desktop sonar viewer for a GLS10 with
 an LVS32 transducer. View live sonar and an echogram, adjust display settings,
 and record video and frames with metadata.
 
-[Download 0.2.0 beta](https://github.com/mahobley/OpenScope/releases/tag/v0.2.0) ·
+[Download 0.2.0](https://github.com/mahobley/OpenScope/releases/tag/v0.2.0) ·
 [Quick start](docs/QUICK_START.md) · [Known issues](docs/KNOWN_ISSUES.md) ·
 [Release notes](CHANGELOG.md) · [White paper](docs/OpenScope-white-paper.pdf)
 
@@ -17,11 +17,11 @@ Recording options are farther down the interface, below the visible area.*
 
 ## Download and install
 
-OpenScope 0.2.0 is a beta release. It fixes range command wrapping and bounds
-sonar retries, and it saves the original sonar JPEG with embedded metadata.
-The [offline converter](backend/README.md#offline-conversion) processes both
-new recordings and 0.1.0 frames with separate metadata. The 0.2.0 candidate
-was checked with sonar hardware on all three platforms; the
+OpenScope 0.2.0 fixes range command wrapping and bounds sonar retries, and it
+saves the original sonar JPEG with embedded metadata. The
+[offline converter](backend/README.md#offline-conversion) processes both new
+recordings and 0.1.0 frames with separate metadata. All four packages have
+been tested with sonar hardware on their respective platforms; the
 [validation record](docs/VALIDATION.md) says what was covered.
 
 | Platform | Download |
