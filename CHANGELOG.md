@@ -94,6 +94,52 @@ and can look up historical sidecars in another directory.
 - Fetch zlib for the macOS runtime from its GitHub release and link FFmpeg
   with room for rewritten library paths. Each had stopped a build on a
   machine without cached sources.
+- Keep the third-party source and notice archives to what a reader needs.
+  They no longer carry compiled Python files, Finder files, other platforms'
+  build scripts or the whole `docs` folder, and each source archive starts
+  with a `README.md` that says what is where. Build records name the build
+  machine's checkout and home folder as `<openscope>` and `<home>`; an
+  archive that would still name either is not written. Packaging applies the
+  same checks to the notices inside the app.
+- Correct the Windows Qt version in the third-party notices to 6.12.1.
+  Packaging now compares the FFmpeg and Qt versions stated there with each
+  build and stops if they differ.
+- Correct the library rebuild steps in the licensing guide, which named the
+  wrong requirements file for Windows and Linux.
+- Leave the unused `elevate.exe` update helper out of the Windows installer.
+  Record where the Windows package's `d3dcompiler_47.dll` comes from.
+- Add the licence texts that bundled components left out: the third-party
+  code compiled into Python; OpenCV's Rubik fonts; NumPy's Dragon4,
+  lapack-lite and libdivide; zlib-ng, Carotene, KleidiCV, Mantle and
+  ReactiveObjC on macOS; Intel IPP, Intel ITT, CLAPACK and Eigen inside OpenCV,
+  PCRE2, pugixml, libintl, 31 Rust crates and the other projects' code inside
+  Qt on Windows, and those of them that the Linux package bundles. The build now stops when a component's version
+  changes or a new gap appears.
+- Add to every third-party source archive the source of Electron's FFmpeg
+  library and Symphonia decoders with Electron's patches, and the source of
+  KleidiCV (macOS), Eigen (Windows, Linux) and librsvg's MPL crates (Windows).
+- Each app's reference licence folder now holds only its own platform's texts.
+- A source archive now lists each build record whose folder names were
+  replaced, with the SHA-256 of the original and of the archived copy, and
+  says when it was not made from a clean commit.
+- Linux: `scripts/prepare_linux_ubuntu_sources.py` downloads the exact Ubuntu
+  source packages for the system libraries the app bundles, and the Linux
+  source archive now needs no options. Correct the Qt version stated for
+  Linux. libuuid now carries its BSD licence and copyright notices in place
+  of util-linux's GPL text, the unused libxcrypt library is no longer
+  packaged, and the MLAS kernels inside the Linux OpenCV have their notice.
+- Add the licences of the third-party code inside OpenCV's modules: Berkeley
+  SoftFloat, the DLPack header and the WenQuanYi font's attribution on every
+  platform; the MSCR table, Annoy, nanoflann, KAZE and AKAZE, Intel's object
+  tracker, KinectFusion, the WeChat QR reader and others on Windows and Linux. The
+  build stops on an OpenCV version or module that has not been checked, and
+  when Conda's OpenCV package installs a licence file with no entry.
+- A source archive no longer carries Qt source files, test tools and
+  fixtures that were picked up as licence texts because of their names, or
+  the licences of test data and example assets. D-Bus on Linux now carries
+  every licence text its notice points to.
+- A build drops the sources it had retained for Conda packages that the app
+  no longer bundles.
 
 ## 0.1.0 — beta
 

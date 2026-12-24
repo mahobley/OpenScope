@@ -28,5 +28,255 @@
     "path": "licenses/Apache-2.0.txt",
     "upstream_url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/Apache-2.0.txt",
     "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+  },
+  {
+    "path": "notices/numpy-2.0.2-dragon4-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/numpy/numpy/v2.0.2/numpy/_core/src/multiarray/dragon4.c",
+    "sha256": "92b12e5a8bdcd0bbf49cf7d7bb061ce3ea2d64902ea9f3c03395e5c063ed30bf",
+    "excerpt": "lines 1-31, the two leading comments"
+  },
+  {
+    "path": "notices/numpy-2.0.2-lapack_lite-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/numpy/numpy/v2.0.2/numpy/linalg/lapack_lite/LICENSE.txt",
+    "sha256": "a14cc25e10d40a3aa705b7de2fb764a6535d8ee9b2db4e1724900585457dfd55"
+  },
+  {
+    "path": "notices/numpy-2.0.2-libdivide-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/numpy/numpy/v2.0.2/numpy/_core/include/numpy/libdivide/LICENSE.txt",
+    "sha256": "fbc539f47d0cf83bc61378080fb873d5c14630126cacbfe754035c3926daa5ec"
+  },
+  {
+    "path": "notices/macos/Mantle-LICENSE.md",
+    "upstream_url": "https://raw.githubusercontent.com/Mantle/Mantle/2a8e2123a3931038179ee06105c9e6ec336b12ea/LICENSE.md",
+    "sha256": "285eede6f638adc9c352be7d66134611e5ea95044095a84de9867fb864e66eab"
+  },
+  {
+    "path": "notices/macos/ReactiveObjC-LICENSE.md",
+    "upstream_url": "https://raw.githubusercontent.com/ReactiveCocoa/ReactiveObjC/74ab5baccc6f7202c8ac69a8d1e152c29dc1ea76/LICENSE.md",
+    "sha256": "095fec1a3d6ad029fe0661fa6092a272d50af016b1771992e0bba9b2a73e7763"
+  },
+  {
+    "path": "notices/macos/zlib-ng-2.3.3-LICENSE.md",
+    "upstream_url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.3.3/LICENSE.md",
+    "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
+  },
+  {
+    "path": "notices/macos/opencv-5.0.0-carotene-LICENSE.txt",
+    "upstream_url": "https://github.com/opencv/opencv/tree/5.0.0/hal/carotene",
+    "sha256": "e0123c9b40ef9ce998bef8498121ae3b375072013cabd4be30af2755aac14b85",
+    "composed_from": [
+      "the licence comment that heads each file under hal/carotene",
+      "hal/carotene/src/fast.cpp, the original FAST notice"
+    ]
+  },
+  {
+    "path": "notices/macos/kleidicv-26.03-Apache-2.0.txt",
+    "upstream_url": "https://gitlab.arm.com/kleidi/kleidicv/-/archive/26.03/kleidicv-26.03.tar.gz",
+    "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+    "member": "kleidicv-26.03/LICENSES/Apache-2.0.txt"
+  },
+  {
+    "path": "notices/macos/kleidicv-26.03-NOTICE.txt",
+    "upstream_url": "https://gitlab.arm.com/kleidi/kleidicv/-/archive/26.03/kleidicv-26.03.tar.gz",
+    "sha256": "5f546337fc16871fcd57a75b5467c16ea54dd704ad1d4d47514358216a4f5324",
+    "composed_from": [
+      "the SPDX-FileCopyrightText lines of the KleidiCV 26.03 sources"
+    ]
+  },
+  {
+    "path": "notices/conda/opencv-5.0.0-clapack-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/3rdparty/clapack/lapack_LICENSE",
+    "sha256": "d56bd4441b999b80c88df04faf0d8b3d7d3b2bd781cf91242c4188e8a6d0f8be"
+  },
+  {
+    "path": "notices/conda/opencv-5.0.0-ittnotify-BSD-3-Clause.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/3rdparty/ittnotify/src/ittnotify/BSD-3-Clause.txt",
+    "sha256": "cf48cdd9ed87c2031b68fb1b9f4cfb55d00dcf815b21a30bf8304aa1e5e6f76a"
+  },
+  {
+    "path": "notices/linux/opencv-5.0.0-mlas-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/3rdparty/mlas/LICENSE",
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  {
+    "path": "notices/conda/eigen-5.0.1/COPYING.README",
+    "upstream_url": "https://gitlab.com/libeigen/eigen/-/raw/5.0.1/COPYING.README",
+    "sha256": "db640ff2bd90c6abd6a4d3fbb351e0ee4d555417cf840492054d1cbb2ea85644"
+  },
+  {
+    "path": "notices/conda/eigen-5.0.1/COPYING.MPL2",
+    "upstream_url": "https://gitlab.com/libeigen/eigen/-/raw/5.0.1/COPYING.MPL2",
+    "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+  },
+  {
+    "path": "notices/conda/eigen-5.0.1/COPYING.BSD",
+    "upstream_url": "https://gitlab.com/libeigen/eigen/-/raw/5.0.1/COPYING.BSD",
+    "sha256": "51928dce36213c5333ba3172e847d735d4c6e9b7ff2722a326c49067155b82eb"
+  },
+  {
+    "path": "notices/conda/eigen-5.0.1/COPYING.APACHE",
+    "upstream_url": "https://gitlab.com/libeigen/eigen/-/raw/5.0.1/COPYING.APACHE",
+    "sha256": "03379001a7b12a2ec997a25554247d985270b353c10d5bafee9ac8d6519820b7"
+  },
+  {
+    "path": "notices/conda/eigen-5.0.1/COPYING.MINPACK",
+    "upstream_url": "https://gitlab.com/libeigen/eigen/-/raw/5.0.1/COPYING.MINPACK",
+    "sha256": "c87b7f8ee88f6195e91743820c00354833583aef091b72e2d4a49c8e28e798a0"
+  },
+  {
+    "path": "notices/conda/ippicv-2026.0.0-EULA.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/406d398c436d0465c8e53dd432d9ecd9301d5f4a/ippicv/ippicv_2026.0.0_lnx_intel64_20260327_general.tgz",
+    "sha256": "c1bf7165226036081d5cbe4baca565eb5e817fe56b9cf1ac7247688feb32b3e4",
+    "member": "ippicv_lnx/EULA.txt",
+    "note": "The Windows package of the same release carries these terms as EULA.rtf."
+  },
+  {
+    "path": "notices/conda/ippicv-2026.0.0-third-party-programs.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_3rdparty/406d398c436d0465c8e53dd432d9ecd9301d5f4a/ippicv/ippicv_2026.0.0_lnx_intel64_20260327_general.tgz",
+    "sha256": "357b229c5a1f8b09628393d4485695412c544b1c49f48773a5e47e95672f6c52",
+    "member": "ippicv_lnx/third-party-programs.txt"
+  },
+  {
+    "path": "licenses/MPL-2.0.txt",
+    "upstream_url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/MPL-2.0.txt",
+    "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+  },
+  {
+    "path": "licenses/conda/MIT.txt",
+    "upstream_url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt",
+    "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+  },
+  {
+    "path": "licenses/conda/NCSA.txt",
+    "upstream_url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/NCSA.txt",
+    "sha256": "b31bbfd06e221b39e1a877fb3f91b32fe9e88c87c1b46d11cd2bd5c822ec71e3"
+  },
+  {
+    "path": "licenses/conda/LLVM-exception.txt",
+    "upstream_url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/LLVM-exception.txt",
+    "sha256": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e"
+  },
+  {
+    "path": "notices/conda/librsvg-2.62.4-crate-licenses.txt",
+    "upstream_url": "https://static.crates.io/crates/",
+    "generated_by": "scripts/recover_conda_crate_licenses.py librsvg 2.62.4 <THIRDPARTY.yml of the Conda package>",
+    "sha256": "4538784f2e73697de773e0467fa3bed9286e9ecc99e3ed76de168e059b8a44d6"
+  },
+  {
+    "path": "notices/conda/rav1e-0.8.1-crate-licenses.txt",
+    "upstream_url": "https://static.crates.io/crates/",
+    "generated_by": "scripts/recover_conda_crate_licenses.py rav1e 0.8.1 <THIRDPARTY.yml of the Conda package>",
+    "sha256": "223c6a10db3689c5e2b68511e02d9f044d068011ef5decf73e4f5872af8535fa"
+  },
+  {
+    "path": "notices/conda/qt-6.12.1-third-party-licenses.txt",
+    "upstream_url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz",
+    "upstream_sha256": "cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f",
+    "generated_by": "scripts/recover_conda_qt_notices.py 6.12.1 <the retained Qt source archive>",
+    "sha256": "fac5e2c8f87b0645701b07d847919c96ad5def1043132e6572e4cccea1bafd80"
+  },
+  {
+    "path": "notices/conda/libuuid-2.42.4-copyright-lines.txt",
+    "upstream_url": "https://github.com/util-linux/util-linux/archive/refs/tags/v2.42.4.tar.gz",
+    "upstream_sha256": "e1d38037dab761a2d39114d88a6744ffd5a4576efa29fe41e1dfbd8453891fe7",
+    "generated_by": "scripts/recover_conda_copyright_lines.py libuuid 2.42.4 <the retained util-linux source archive> libuuid/src --libraries uuid",
+    "sha256": "166a51945fb608995b51a8dbf2c1c699759ddde50e09dbce4746e38e8f414831"
+  },
+  {
+    "path": "notices/python-3.12.15-incorporated-software-licenses.rst",
+    "upstream_url": "https://raw.githubusercontent.com/python/cpython/v3.12.15/Doc/license.rst",
+    "sha256": "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5"
+  },
+  {
+    "path": "notices/python-3.12.15-HACL-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/python/cpython/v3.12.15/Modules/_hacl/Hacl_Hash_SHA2.c",
+    "sha256": "1fec54ef3bb779b5a3c1888d869a9767b15e39ce905bf21783401a4eaa8a0bd0",
+    "composed_from": [
+      "the licence comment that heads the HACL* files under Modules/_hacl",
+      "the notice in the headers under Modules/_hacl/include/krml"
+    ]
+  },
+  {
+    "path": "notices/opencv-5.0.0-Rubik_OFL.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/modules/imgproc/fonts/Rubik_OFL.txt",
+    "sha256": "521fa3f83e0b1a4dc0163fff2d31445c6d38c103e47a19abc8f49b4f7b1818e4"
+  },
+  {
+    "path": "notices/opencv-5.0.0-SoftFloat-COPYING.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/modules/core/3rdparty/SoftFloat/COPYING.txt",
+    "sha256": "0c5b08365136da52639d777f1ebfc03988b0169d80655c90c59f1b3fa3e526a2"
+  },
+  {
+    "path": "notices/opencv-5.0.0-dlpack-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/3rdparty/dlpack/LICENSE",
+    "sha256": "3e8f6bc39276a586d60c8c5aaece2ff989262181cf2b3d2a128db58f97a9300c"
+  },
+  {
+    "path": "notices/opencv-5.0.0-WenQuanYiMicroHei-NOTICE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/vpisarev/opencv_3rdparty/cc7d85179d69a704bee209aa37ce8a657f2f8b34/WenQuanYiMicroHei.ttf.gz",
+    "upstream_sha256": "70c5634fe8326a20a18f4d634d08c510f2c05f6613d2d5aa3566f162cc02804f",
+    "sha256": "9162131ee42ba7dcde776d0435a8b46a275bd503e75234449f3649afa13eb3ed",
+    "composed_from": [
+      "the font's own name-table records: full name, version, copyright, trademark, licence and licence address"
+    ]
+  },
+  {
+    "path": "notices/conda/opencv-5.0.0-mscr-chi_table_LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/modules/features/3rdparty/mscr/chi_table_LICENSE.txt",
+    "sha256": "676858659f4115246b41f2f44dcfbf17db52c6b1755f1102b78a87062dff0c07"
+  },
+  {
+    "path": "notices/conda/opencv-5.0.0-annoy-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/modules/features/3rdparty/annoy/LICENSE",
+    "sha256": "95c519bf46158c01af843f7837c6d0616f6b3ed10549902846fbb4a801ec3423"
+  },
+  {
+    "path": "notices/conda/opencv-5.0.0-highgui-Material-Readme.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv/5.0.0/modules/highgui/src/files_Qt/Material/Readme.txt",
+    "sha256": "d9305109ee0a52e3c4a990a161322031cff675f1a4c628b8981d152a8ab01ac3"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-xfeatures2d-LICENSE.KAZE",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/xfeatures2d/src/kaze/LICENSE.KAZE",
+    "sha256": "7dc579b21290a73fa2da09517a866f0b97cd31f87b174ab7c3984ae63bf1ea84"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-xfeatures2d-LICENSE.AKAZE",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/xfeatures2d/src/kaze/LICENSE.AKAZE",
+    "sha256": "c5c1534691f93489d9dc545f490480d24c447114b66d737c8ae63765222f3d26"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-gapi-vasot-LICENSE.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/gapi/src/3rdparty/vasot/LICENSE.txt",
+    "sha256": "a9c8a68807d39b6810d593008f02e7835a8f8280781e5ce9b544a7fb973bb79e"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-rgbd-LICENSE_KinectFusion.md",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/rgbd/LICENSE_KinectFusion.md",
+    "sha256": "36831cabb0d39fff20da711ca65eb5e0c3419e1c5001ce8415ecba242abca6b2"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-surface_matching-PATENTS.txt",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/surface_matching/PATENTS.txt",
+    "sha256": "be9995c6a29c7e70714705663b1c8845e211885e9988e1f0ebe86fdd6b3eb0d1"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-wechat_qrcode-LICENSE",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/wechat_qrcode/LICENSE",
+    "sha256": "f8549a71cfb8bfa34e6b7d6491fbfac8034673294e2fd80493389e460a496cb5"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-cvv-LICENSE",
+    "upstream_url": "https://raw.githubusercontent.com/opencv/opencv_contrib/5.0.0/modules/cvv/LICENSE",
+    "sha256": "51b23061b9cf86a8d07aa84b31c64d98335d3224d65b03f3f16088d5552777f3"
+  },
+  {
+    "path": "notices/conda/opencv_contrib-5.0.0-alphamat-nanoflann-LICENSE.txt",
+    "upstream_url": "https://github.com/opencv/opencv_contrib/tree/5.0.0/modules/alphamat/src/3rdparty",
+    "sha256": "2b8b93550df48b3039eb90fbc87a7c673e980555e728b978d54883c9b54edb19",
+    "composed_from": [
+      "the licence comment that heads nanoflann.hpp",
+      "the licence comment that heads KDTreeVectorOfVectorsAdaptor.h"
+    ]
   }
 ]

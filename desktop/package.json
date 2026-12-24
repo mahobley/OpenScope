@@ -94,6 +94,9 @@
       ],
       "requestedExecutionLevel": "requireAdministrator"
     },
+    "nsis": {
+      "packElevateHelper": false
+    },
     "deb": {
       "artifactName": "${productName}_${version}_${arch}.${ext}"
     },

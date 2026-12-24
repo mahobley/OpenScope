@@ -1,0 +1,265 @@
+{
+  "schema_version": 1,
+  "purpose": "Sources that each release's third-party source archive carries beyond what the native build recipes retain. An entry with sha256 is pinned by the file's own digest. An entry with content_sha256 is an archive that its server generates on request, pinned by a digest over the names and contents of its files (scripts/release_sources.py).",
+  "electron": {
+    "version": "44.7.2",
+    "chromium": "152.0.7977.149",
+    "ffmpeg_revision": "2b68d2babae73714846961fb0ee47e3b3d2e39a9",
+    "mac_frameworks": {
+      "Squirrel": "fffea30e4a339a7f7d69a3391314b72548d209bd",
+      "Mantle": "2a8e2123a3931038179ee06105c9e6ec336b12ea",
+      "ReactiveObjC": "74ab5baccc6f7202c8ac69a8d1e152c29dc1ea76"
+    },
+    "revisions_from": "DEPS in the Electron source, and DEPS in Chromium at the tag above"
+  },
+  "sources": [
+    {
+      "name": "Electron",
+      "version": "44.7.2",
+      "license": "MIT",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "electron-v44.7.2.tar.gz",
+      "url": "https://github.com/electron/electron/archive/refs/tags/v44.7.2.tar.gz",
+      "why": "Electron's patches to Chromium and FFmpeg (patches/), its build settings (build/args/) and the DEPS file that pins the revisions below.",
+      "content_sha256": "9ebcf3f8aaf9755a64c7a39845b0f41b9d50a150354bfd406a93309942959253"
+    },
+    {
+      "name": "Chromium FFmpeg",
+      "version": "2b68d2babae73714846961fb0ee47e3b3d2e39a9",
+      "license": "LGPL-2.1-or-later",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-ffmpeg-2b68d2babae7.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/2b68d2babae73714846961fb0ee47e3b3d2e39a9.tar.gz",
+      "why": "Source of the FFmpeg library shipped with Electron (libffmpeg.dylib, ffmpeg.dll, libffmpeg.so), at the revision that Chromium 152.0.7977.149 pins.",
+      "content_sha256": "c057d9109ba1e9fe64b2d04a251b06362dd8c6212a9c5c36d4c44d613f81e5e2"
+    },
+    {
+      "name": "symphonia",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "ea02f0640cc1d2d7257981bfe398bcfce6ce88b78b4ad06582dd80c4e5ceb416"
+    },
+    {
+      "name": "symphonia-bundle-flac",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-bundle-flac-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-bundle-flac-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "5a187683f04e28953cce7f58168d88d52441ae7b3d1220bf8bf33db16975f4ab"
+    },
+    {
+      "name": "symphonia-bundle-mp3",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-bundle-mp3-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-bundle-mp3-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "a7051b7c7b5774ea0378ac924e4eacccd62f9f420ce7c05d71d97bb858dce792"
+    },
+    {
+      "name": "symphonia-codec-pcm",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-codec-pcm-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-codec-pcm-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "ce88de63c6fb35700185165906854d80acf6277f1fcc0e4c8d37ef2517a75b6d"
+    },
+    {
+      "name": "symphonia-codec-vorbis",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-codec-vorbis-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-codec-vorbis-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "0556756cdccb1feea6c4f27452246af786a0b511de939dcbb4f0d616126d5238"
+    },
+    {
+      "name": "symphonia-common",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-common-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-common-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "9db958bbad8c533b4da7736589f3cd22de15451e6750b9f356cb735bc6558b6d"
+    },
+    {
+      "name": "symphonia-core",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-core-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-core-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "045c6aa09b7feec13972c1cabf58c8c1c762a8e9485ca3c74edf061eb60cefd5"
+    },
+    {
+      "name": "symphonia-metadata",
+      "version": "0.6, as vendored by Chromium 152.0.7977.149",
+      "license": "MPL-2.0",
+      "platforms": [
+        "mac",
+        "win",
+        "linux"
+      ],
+      "folder": "electron",
+      "filename": "chromium-152.0.7977.149-symphonia-metadata-v0_6.tar.gz",
+      "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/152.0.7977.149/third_party/rust/chromium_crates_io/vendor/symphonia-metadata-v0_6.tar.gz",
+      "why": "Symphonia audio decoding, compiled into Electron's Chromium.",
+      "content_sha256": "5dca065aad2675458a595003d2383d1720b98311480ba68dbef19534946b2918"
+    },
+    {
+      "name": "KleidiCV",
+      "version": "26.03",
+      "license": "Apache-2.0",
+      "platforms": [
+        "mac"
+      ],
+      "folder": "native/sources",
+      "filename": "kleidicv-26.03.tar.gz",
+      "url": "https://gitlab.arm.com/kleidi/kleidicv/-/archive/26.03/kleidicv-26.03.tar.gz",
+      "build_cache": "build/native-security/work/opencv_python-5.0.0.93/opencv/.cache/kleidicv/b85a745bfe0e87e67e30be9533eb6b24-kleidicv-26.03.tar.gz",
+      "why": "OpenCV's build downloads KleidiCV and compiles it into the Arm libraries.",
+      "content_sha256": "99920b31f1a13a4b9bfdccbded583d04edec8268d47841b855176135f2b17487"
+    },
+    {
+      "name": "Eigen",
+      "version": "5.0.1",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win",
+        "linux"
+      ],
+      "folder": "build/release-sources",
+      "filename": "eigen-5.0.1.tar.gz",
+      "url": "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz",
+      "why": "A header library compiled into the Conda build of OpenCV.",
+      "content_sha256": "e2cad297c069634f9eea9ab3505d900e5f34747c6afd0e8090289e780281aef0"
+    },
+    {
+      "name": "cssparser",
+      "crate": "cssparser",
+      "version": "0.35.0",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win"
+      ],
+      "folder": "build/release-sources",
+      "filename": "cssparser-0.35.0.crate",
+      "url": "https://static.crates.io/crates/cssparser/cssparser-0.35.0.crate",
+      "why": "A Rust crate compiled into librsvg 2.62.4.",
+      "sha256": "4e901edd733a1472f944a45116df3f846f54d37e67e68640ac8bb69689aca2aa"
+    },
+    {
+      "name": "cssparser-color",
+      "crate": "cssparser-color",
+      "version": "0.3.0",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win"
+      ],
+      "folder": "build/release-sources",
+      "filename": "cssparser-color-0.3.0.crate",
+      "url": "https://static.crates.io/crates/cssparser-color/cssparser-color-0.3.0.crate",
+      "why": "A Rust crate compiled into librsvg 2.62.4.",
+      "sha256": "6eeef9ae8c0e112edd89eb6406b3156ffa99c7e037b3baef1dbdf4158d35c324"
+    },
+    {
+      "name": "cssparser-macros",
+      "crate": "cssparser-macros",
+      "version": "0.6.1",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win"
+      ],
+      "folder": "build/release-sources",
+      "filename": "cssparser-macros-0.6.1.crate",
+      "url": "https://static.crates.io/crates/cssparser-macros/cssparser-macros-0.6.1.crate",
+      "why": "A Rust crate compiled into librsvg 2.62.4.",
+      "sha256": "13b588ba4ac1a99f7f2964d24b3d896ddc6bf847ee3855dbd4366f058cfcd331"
+    },
+    {
+      "name": "dtoa-short",
+      "crate": "dtoa-short",
+      "version": "0.3.5",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win"
+      ],
+      "folder": "build/release-sources",
+      "filename": "dtoa-short-0.3.5.crate",
+      "url": "https://static.crates.io/crates/dtoa-short/dtoa-short-0.3.5.crate",
+      "why": "A Rust crate compiled into librsvg 2.62.4.",
+      "sha256": "cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87"
+    },
+    {
+      "name": "selectors",
+      "crate": "selectors",
+      "version": "0.31.0",
+      "license": "MPL-2.0",
+      "platforms": [
+        "win"
+      ],
+      "folder": "build/release-sources",
+      "filename": "selectors-0.31.0.crate",
+      "url": "https://static.crates.io/crates/selectors/selectors-0.31.0.crate",
+      "why": "A Rust crate compiled into librsvg 2.62.4.",
+      "sha256": "5685b6ae43bfcf7d2e7dfcfb5d8e8f61b46442c902531e41a32a9a8bf0ee0fb6"
+    }
+  ]
+}

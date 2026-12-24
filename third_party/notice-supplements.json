@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "purpose": "Upstream licence texts that a bundled component's own files leave out. The licence collector adds them to the component's notices and stops when a version here no longer matches the build.",
+  "python": {
+    "version": "3.12.15",
+    "files": [
+      "notices/python-3.12.15-incorporated-software-licenses.rst",
+      "notices/python-3.12.15-HACL-LICENSE.txt"
+    ],
+    "why": "A built Python ships its own LICENSE. The notices for third-party code compiled into the interpreter and standard library are in Doc/license.rst and in the headers of the HACL* sources, which it does not ship."
+  },
+  "python_packages": [
+    {
+      "name": "numpy",
+      "version": "2.0.2",
+      "files": [
+        "notices/numpy-2.0.2-dragon4-LICENSE.txt",
+        "notices/numpy-2.0.2-lapack_lite-LICENSE.txt",
+        "notices/numpy-2.0.2-libdivide-LICENSE.txt"
+      ],
+      "why": "NumPy's LICENSE.txt points to three files for the texts of Dragon4, lapack-lite and libdivide, and the built package does not ship them."
+    },
+    {
+      "name": "pillow",
+      "version": "12.3.0",
+      "ships": "(^|/)libz\\.[0-9.]+\\.zlib-ng\\.dylib$",
+      "files": [
+        "notices/macos/zlib-ng-2.3.3-LICENSE.md"
+      ],
+      "why": "The upstream macOS Pillow wheel bundles zlib-ng and its LICENSE file has no zlib-ng notice."
+    }
+  ],
+  "opencv_built_in": [
+    {
+      "line": "Built-in Unicode font: YES",
+      "files": [
+        "notices/opencv-5.0.0-WenQuanYiMicroHei-NOTICE.txt"
+      ],
+      "why": "OpenCV's build downloads the WenQuanYi Micro Hei font and embeds it for drawing Unicode text. The font is under Apache 2.0, whose text is OpenCV's own LICENSE; its copyright and trademark records are only inside the font."
+    },
+    {
+      "line": "3rdparty dependencies: tegra_hal kleidicv_hal kleidicv kleidicv_thread",
+      "files": [
+        "notices/macos/opencv-5.0.0-carotene-LICENSE.txt",
+        "notices/macos/kleidicv-26.03-NOTICE.txt",
+        "notices/macos/kleidicv-26.03-Apache-2.0.txt"
+      ],
+      "why": "The Arm build links Carotene (tegra_hal) and KleidiCV statically."
+    },
+    {
+      "line": "Custom HAL: YES \\(carotene \\(ver 0\\.0\\.1\\) KleidiCV \\(ver 26\\.03\\)\\)",
+      "files": [
+        "notices/macos/opencv-5.0.0-carotene-LICENSE.txt",
+        "notices/macos/kleidicv-26.03-NOTICE.txt",
+        "notices/macos/kleidicv-26.03-Apache-2.0.txt"
+      ],
+      "why": "Carotene carries its notice only in its source files. KleidiCV is downloaded by OpenCV's build."
+    },
+    {
+      "line": "Custom HAL: YES \\(ipp \\(ver 0\\.0\\.1\\)\\)",
+      "files": [
+        "notices/conda/ippicv-2026.0.0-EULA.txt",
+        "notices/conda/ippicv-2026.0.0-third-party-programs.txt"
+      ],
+      "why": "OpenCV's IPP layer calls Intel's IPP ICV, a binary-only library downloaded by OpenCV's build."
+    },
+    {
+      "line": "Intel IPP: 2026\\.0\\.0 \\[2026\\.0\\.0\\]",
+      "files": [
+        "notices/conda/ippicv-2026.0.0-EULA.txt",
+        "notices/conda/ippicv-2026.0.0-third-party-programs.txt"
+      ],
+      "installed": [
+        "ippicv-EULA.txt",
+        "ippicv-EULA.rtf",
+        "ippicv-readme.htm",
+        "ippicv-third-party-programs.txt"
+      ],
+      "why": "Intel's licence requires its copyright notice and terms to accompany the binary."
+    },
+    {
+      "line": "Intel IPP IW: sources \\(2026\\.0\\.0\\)",
+      "files": [
+        "notices/conda/ippicv-2026.0.0-EULA.txt"
+      ],
+      "installed": [
+        "ippiw-EULA.txt",
+        "ippiw-EULA.rtf",
+        "ippiw-support.txt",
+        "ippiw-third-party-programs.txt"
+      ],
+      "why": "The IPP wrapper sources come in the same Intel package under the same terms."
+    },
+    {
+      "line": "Trace: YES \\(with Intel ITT\\(3\\.25\\.4\\)\\)",
+      "files": [
+        "notices/conda/opencv-5.0.0-ittnotify-BSD-3-Clause.txt"
+      ],
+      "installed": [
+        "ittnotify-BSD-3-Clause.txt",
+        "ittnotify-GPL-2.0-only.txt"
+      ],
+      "why": "Intel's ittnotify is offered under GPL 2.0 or BSD 3-Clause; OpenScope takes it under BSD 3-Clause."
+    },
+    {
+      "line": "Trace: YES \\(built-in\\)",
+      "files": [],
+      "why": "OpenCV's own tracer, with no third-party code."
+    },
+    {
+      "line": "Lapack: YES \\(Built-In libclapack\\)",
+      "files": [
+        "notices/conda/opencv-5.0.0-clapack-LICENSE.txt"
+      ],
+      "installed": [
+        "clapack-lapack_LICENSE"
+      ],
+      "why": "OpenCV compiles its own copy of CLAPACK."
+    },
+    {
+      "line": "DNN MLAS: YES \\(SGEMM-only, vendored\\)",
+      "files": [
+        "notices/linux/opencv-5.0.0-mlas-LICENSE.txt"
+      ],
+      "why": "OpenCV's neural-network module compiles in its own copy of part of MLAS, Microsoft's linear algebra kernels from ONNX Runtime, under the MIT licence. The Linux build has it; the Windows build reports it as not built."
+    },
+    {
+      "line": "Eigen: YES \\(ver 5\\.0\\.1\\)",
+      "files": [
+        "notices/conda/eigen-5.0.1/COPYING.README",
+        "notices/conda/eigen-5.0.1/COPYING.MPL2",
+        "notices/conda/eigen-5.0.1/COPYING.BSD",
+        "notices/conda/eigen-5.0.1/COPYING.APACHE",
+        "notices/conda/eigen-5.0.1/COPYING.MINPACK"
+      ],
+      "why": "Eigen is a header library compiled into OpenCV, so no Conda package of it is installed. Its source is in the third-party source archive."
+    },
+    {
+      "line": "Flatbuffers: builtin/3rdparty \\(25\\.9\\.23\\)",
+      "files": [],
+      "installed": [
+        "flatbuffers-LICENSE.txt"
+      ],
+      "why": "FlatBuffers is under Apache 2.0 with no NOTICE file. Its LICENSE.txt in OpenCV's source is the same text as OpenCV's own LICENSE, which is already collected. Only OpenCV's neural-network module uses it, and the macOS build leaves that module out."
+    }
+  ],
+  "opencv_modules": {
+    "version": "5.0.0",
+    "why": "OpenCV keeps the licences of third-party code inside its modules in separate files, which neither the Python package nor the Conda package's licence folder includes.",
+    "how": "The entries are every ocv_install_3rdparty_licenses call, every separate licence, notice or patent file under modules/, and the licence comments of the files in a module's 3rdparty folder that has no such file, in the opencv and opencv_contrib 5.0.0 source. Notices that exist only as comments in a module's other source files are not collected.",
+    "modules": [
+      {
+        "module": "core",
+        "files": [
+          "notices/opencv-5.0.0-SoftFloat-COPYING.txt"
+        ],
+        "installed": [
+          "SoftFloat-COPYING.txt"
+        ],
+        "why": "Berkeley SoftFloat, in softfloat.cpp."
+      },
+      {
+        "module": "imgproc",
+        "files": [
+          "notices/opencv-5.0.0-Rubik_OFL.txt"
+        ],
+        "installed": [
+          "fonts-Rubik_OFL.txt"
+        ],
+        "why": "The Rubik fonts, under the SIL Open Font License, embedded for drawing text."
+      },
+      {
+        "module": "python3",
+        "files": [
+          "notices/opencv-5.0.0-dlpack-LICENSE.txt"
+        ],
+        "installed": [
+          "dlpack-LICENSE"
+        ],
+        "why": "The Python binding compiles in the DLPack header, under Apache 2.0 with its own copyright line."
+      },
+      {
+        "module": "highgui",
+        "when": "GUI:\\s+QT\\d",
+        "files": [
+          "notices/conda/opencv-5.0.0-highgui-Material-Readme.txt"
+        ],
+        "why": "The Qt window embeds toolbar icons from Google's Material Design icons, under Apache 2.0, whose text is OpenCV's own LICENSE. The macOS window uses Cocoa and has none."
+      },
+      {
+        "module": "alphamat",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-alphamat-nanoflann-LICENSE.txt"
+        ],
+        "why": "The module compiles in the nanoflann headers from its 3rdparty folder, whose BSD terms are only in the comments that head them. OpenCV's build does not install a text for them."
+      },
+      {
+        "module": "features",
+        "files": [
+          "notices/conda/opencv-5.0.0-mscr-chi_table_LICENSE.txt",
+          "notices/conda/opencv-5.0.0-annoy-LICENSE.txt"
+        ],
+        "installed": [
+          "mscr-chi_table_LICENSE.txt",
+          "annoylib-LICENSE"
+        ],
+        "why": "Per-Erik Forssen's chi-square table, in mser.cpp, and Spotify's Annoy. The macOS build leaves this module out."
+      },
+      {
+        "module": "xfeatures2d",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-xfeatures2d-LICENSE.KAZE",
+          "notices/conda/opencv_contrib-5.0.0-xfeatures2d-LICENSE.AKAZE"
+        ],
+        "installed": [
+          "xfeatures2d-LICENSE.KAZE",
+          "xfeatures2d-LICENSE.AKAZE"
+        ],
+        "why": "The KAZE and AKAZE feature detectors."
+      },
+      {
+        "module": "gapi",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-gapi-vasot-LICENSE.txt"
+        ],
+        "installed": [
+          "vasot-LICENSE.txt",
+          "ade-LICENSE"
+        ],
+        "why": "Intel's object tracker, under the MIT licence. G-API also compiles in Intel's ADE, under Apache 2.0 with no NOTICE file: its LICENSE is the same text as OpenCV's own."
+      },
+      {
+        "module": "rgbd",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-rgbd-LICENSE_KinectFusion.md"
+        ],
+        "why": "The KinectFusion code. OpenCV's build does not install this text."
+      },
+      {
+        "module": "surface_matching",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-surface_matching-PATENTS.txt"
+        ],
+        "why": "The module's patent notice. OpenCV's build does not install this text."
+      },
+      {
+        "module": "wechat_qrcode",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-wechat_qrcode-LICENSE"
+        ],
+        "why": "Tencent's notice, which also names the ZXing code inside the module. OpenCV's build does not install this text."
+      },
+      {
+        "module": "cvv",
+        "files": [
+          "notices/conda/opencv_contrib-5.0.0-cvv-LICENSE"
+        ],
+        "why": "The debugging module has its own copyright holders. Conda builds it; the text is added whether or not the frozen app loads it."
+      }
+    ],
+    "no_separate_notice": [
+      "bgsegm",
+      "bioinspired",
+      "calib",
+      "ccalib",
+      "datasets",
+      "dnn",
+      "dnn_objdetect",
+      "dnn_superres",
+      "dpm",
+      "face",
+      "flann",
+      "freetype",
+      "fuzzy",
+      "geometry",
+      "hdf",
+      "hfs",
+      "img_hash",
+      "imgcodecs",
+      "intensity_transform",
+      "java",
+      "line_descriptor",
+      "ml",
+      "objdetect",
+      "optflow",
+      "phase_unwrapping",
+      "photo",
+      "plot",
+      "ptcloud",
+      "quality",
+      "rapid",
+      "reg",
+      "saliency",
+      "shape",
+      "signal",
+      "stereo",
+      "stitching",
+      "structured_light",
+      "superres",
+      "text",
+      "tracking",
+      "video",
+      "videoio",
+      "videostab",
+      "ximgproc",
+      "xobjdetect",
+      "xphoto",
+      "xstereo"
+    ]
+  },
+  "conda_from_source": {
+    "pcre2": {
+      "why": "The Conda package ships only COPYING, which points to LICENCE.md."
+    },
+    "pugixml": {
+      "why": "The Conda package ships only README.md, which points to LICENSE.md."
+    },
+    "libintl": {
+      "select": "gettext-runtime_intl_COPYING\\.LIB$",
+      "why": "The Conda package ships gettext's GPL text. libintl itself is under the LGPL, whose text is gettext-runtime/intl/COPYING.LIB."
+    },
+    "graphite2": {
+      "select": "graphite2-[\\d.]+_(COPYING|LICENSE)$",
+      "why": "The Conda package ships only COPYING, which points to LICENSE, the LGPL text."
+    },
+    "libuuid": {
+      "select": "util-linux-[\\d.]+_(libuuid_COPYING|Documentation_licenses_COPYING\\.BSD-3-Clause)$",
+      "why": "The Conda package ships util-linux's GPL text. libuuid itself is under the 3-clause BSD licence: libuuid/COPYING says so and points to Documentation/licenses/COPYING.BSD-3-Clause."
+    },
+    "dbus": {
+      "select": "dbus-[\\d.]+_(COPYING|LICENSES_.+)$",
+      "why": "The Conda package ships COPYING with two of the licence texts it names. COPYING points to the source's LICENSES folder for the others, such as the MIT text."
+    }
+  },
+  "conda_embedded": {
+    "qt6-main": {
+      "version": "6.12.1",
+      "file": "notices/conda/qt-6.12.1-third-party-licenses.txt",
+      "recover": "scripts/recover_conda_qt_notices.py",
+      "why": "The Conda package ships only the LGPL text. Qt Base also holds code from other projects, each with its own notice."
+    },
+    "libuuid": {
+      "version": "2.42.4",
+      "file": "notices/conda/libuuid-2.42.4-copyright-lines.txt",
+      "recover": "scripts/recover_conda_copyright_lines.py",
+      "why": "libuuid's licence file names no copyright holder. The notices its BSD licence asks to accompany the binary are at the top of its source files."
+    }
+  }
+}

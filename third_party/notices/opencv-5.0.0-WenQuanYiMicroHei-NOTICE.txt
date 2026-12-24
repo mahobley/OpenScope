@@ -1,0 +1,15 @@
+WenQuanYi Micro Hei
+
+OpenCV 5.0.0 compiles this font into its image-processing module for drawing
+Unicode text. The records below are the font's own, copied from the name
+table of WenQuanYiMicroHei.ttf as OpenCV's build downloads it.
+
+Font: WenQuanYi Micro Hei
+Version: Version 0.2.0-beta
+Copyright: Digitized data copyright © 2007, Google Corporation.
+           Copyright © 2008-2009 WenQuanYi Board of Trustees (http://wenq.org/) and Qianqian Fang
+Trademark: Droid is a trademark of Google and may be registered in certain jurisdictions.
+Licence: Licensed under the Apache License, Version 2.0
+Licence address: http://www.apache.org/licenses/LICENSE-2.0
+
+The text of the Apache License 2.0 is OpenCV's own LICENSE file, which accompanies this one.

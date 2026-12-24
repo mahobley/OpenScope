@@ -8,6 +8,7 @@ import ctypes
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -16,19 +17,47 @@ import sysconfig
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from notice_supplements import (  # noqa: E402
+    POINTER_SIZE, crate_supplement, destination as supplement_destination, embedded_supplement, from_source,
+    opencv_installed_gaps, opencv_supplements, package_supplements, python_supplements)
+from release_archive import BUILD_PLATFORMS, is_junk, reference_filter, scrub_text  # noqa: E402
 FALLBACKS = {("pyserial", "3.5"): ROOT / "third_party/notices/pyserial-3.5-LICENSE.txt"}
+
+
+def package_folder(output, name, version):
+    return output / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}-{version}"
+
+
+def add_supplement(folder, output, reference):
+    """Copy one reference text into a component's ``supplements`` folder."""
+    destination = folder / "supplements" / supplement_destination(reference)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "third_party" / reference, destination)
+    return str(destination.relative_to(output))
 
 
 def package_notices(dist, output):
     name = dist.metadata.get("Name", "unknown")
-    folder = output / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}-{dist.version}"
+    folder = package_folder(output, name, dist.version)
     folder.mkdir(exist_ok=True)
     (folder / "METADATA.txt").write_text(dist.read_text("METADATA") or dist.read_text("PKG-INFO") or name, encoding="utf-8")
-    copied = []
+    copied, seen = [], set()
     for item in dist.files or ():
+        # A package folder named "licenses" can hold code, and a data file can be
+        # named for licences. Neither is a notice. What a wheel files with its
+        # own licences, in its .dist-info folder, is kept whatever its type.
+        suffix = Path(str(item)).suffix.lower()
+        filed = any(part.endswith(".dist-info") for part in item.parts)
+        if is_junk(item) or suffix == ".py" or (suffix == ".json" and not filed):
+            continue
         if any(part.lower().startswith(("license", "licence", "copying", "notice", "copyright", "authors")) for part in item.parts):
             source = Path(dist.locate_file(item))
             if source.is_file():
+                # A wheel can hold the same notice in two places. It is kept once.
+                content = (Path(str(item)).name, hashlib.sha256(source.read_bytes()).hexdigest())
+                if content in seen:
+                    continue
+                seen.add(content)
                 parts = [part for part in item.parts if part not in (".", "..", "/")]
                 destination = folder.joinpath(*parts)
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +81,9 @@ def package_notices(dist, output):
         destination = folder / fallback.name
         shutil.copy2(fallback, destination)
         copied.append(str(destination.relative_to(output)))
+    # Texts that the package's own notices point to but do not include.
+    for reference in package_supplements(name, dist.version, [str(item) for item in dist.files or ()]):
+        copied.append(add_supplement(folder, output, reference))
     label = dist.metadata.get("License-Expression") or dist.metadata.get("License", "See bundled notices")
     if len(label) > 200:
         label = "See compound license text in METADATA.txt and collected notices"
@@ -82,12 +114,20 @@ def _conda_owners():
         owner = {key: record.get(key) for key in ("name", "version", "build", "license", "url", "sha256")}
         cache = Path(record.get("extracted_package_dir", prefix / "pkgs" / record_path.stem)) / "info/licenses"
         notices = [p for p in cache.rglob("*") if p.is_file()]
+        recover = from_source(record["name"])
+        if recover:
+            # This package's own licence folder is known to be incomplete. Its
+            # notices come from its retained source, and until that source is
+            # retained it has none and stays open for review.
+            notices = []
         if not notices and record_path.name in evidence:
             from native_runtime import checked_file, digest
             entry = evidence[record_path.name]
             if digest(record_path) != entry["record_sha256"]:
                 raise ValueError(f"Conda source notice receipt changed: {record_path}")
             notices = [checked_file(supplement.parent, item) for item in entry["notices"]]
+            if recover and recover.get("select"):
+                notices = [notice for notice in notices if re.search(recover["select"], notice.name)]
         for name in record.get("files", []):
             owners[str((prefix / name).resolve())] = (owner, notices)
     return owners
@@ -141,11 +181,19 @@ def collect_native_notices(output, toc_path, installed):
                 owner["kind"] = "debian-package"
         if owner is None and sys.platform == "darwin":
             owner, notices, provenance = _homebrew_owner(source)
-        if owner and notices:
+        # A notice of a line or two only says where the licence text is kept.
+        pointer_only = bool(notices) and all(notice.stat().st_size < POINTER_SIZE for notice in notices)
+        if owner and notices and not pointer_only:
             folder = output / "native" / re.sub(r"[^A-Za-z0-9_.-]", "_", f"{owner['name']}-{owner['version']}")
             folder.mkdir(parents=True, exist_ok=True)
+            # A Rust library lists its crates' licence texts; fill any gaps.
+            extra = [crate_supplement(owner["name"], owner["version"], notice.read_text(encoding="utf-8"))
+                     for notice in notices if notice.name == "THIRDPARTY.yml"]
+            # Qt's own licence text says nothing of the other projects' code inside it.
+            if owner.get("kind") == "conda-package":
+                extra.append(embedded_supplement(owner["name"], owner["version"], source.name))
             copied = []
-            for index, notice in enumerate(notices + provenance):
+            for index, notice in enumerate(notices + provenance + [item for item in extra if item]):
                 destination = folder / f"{index}-{notice.name}"
                 shutil.copy2(notice, destination)
                 copied.append(str(destination.relative_to(output)))
@@ -156,6 +204,8 @@ def collect_native_notices(output, toc_path, installed):
                   "owner": owner, "license_files": copied, "notice_coverage": "collected" if covered else "needs-review"}
         if owner and owner["kind"] == "python-distribution":
             record["notice_review"] = "Package notices collected; vendored native terms and sources require separate review"
+        elif pointer_only:
+            record["notice_review"] = "The package's only notice points to a licence text that it does not include"
         records.append(record)
         if not covered:
             unresolved.append(name)
@@ -203,7 +253,43 @@ def collect_runtime_build(output, installed):
                 report["ffmpeg"].append({"file": candidate.name, "inspection_error": str(exc)})
     if dll_directory:
         dll_directory.close()
-    (output / "runtime-build.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    # OpenCV's build summary names the folders it was configured in.
+    (output / "runtime-build.json").write_text(scrub_text(json.dumps(report, indent=2) + "\n"), encoding="utf-8")
+    return report["opencv_build"]
+
+
+# Where a built OpenCV installs the licences of the third-party code inside it.
+INSTALLED_OPENCV_LICENCE = re.compile(r"(?:^|/)(?:etc|share)/licenses/(?:opencv\d*/)?([^/]+)$")
+
+
+def installed_opencv_licences(prefix=None):
+    """Names of the licence files that a Conda OpenCV package installs."""
+    prefix = Path(sys.base_prefix if prefix is None else prefix)
+    names = []
+    for record_path in sorted((prefix / "conda-meta").glob("libopencv-*.json")):
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        if record.get("name") == "libopencv":
+            names.extend(match[1] for match in map(INSTALLED_OPENCV_LICENCE.search, record.get("files", [])) if match)
+    return names
+
+
+def add_opencv_supplements(output, inventory, build_information, installed=None):
+    """Add the notices of third-party code compiled into OpenCV."""
+    references = opencv_supplements(build_information)
+    gaps = opencv_installed_gaps(build_information, installed_opencv_licences() if installed is None else installed)
+    if gaps:
+        raise RuntimeError(
+            f"The Conda OpenCV package installs licence files that no recorded entry accounts for: {', '.join(gaps)}. "
+            "Each is the licence of third-party code compiled into OpenCV. Add its text under third_party/notices "
+            "and name the installed file in the matching entry of third_party/notice-supplements.json.")
+    if not references:
+        return
+    opencv = [item for item in inventory if re.sub(r"[-_.]+", "-", item["name"].lower()) == "opencv-python"]
+    if len(opencv) != 1:
+        raise RuntimeError("OpenCV has built-in third-party parts but no single opencv-python package to record them with")
+    folder = package_folder(output, opencv[0]["name"], opencv[0]["version"])
+    for reference in references:
+        opencv[0]["license_files"].append(add_supplement(folder, output, reference))
 
 
 def collect_capture_notices(output):
@@ -236,14 +322,23 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     installed = sorted(distributions(), key=lambda d: d.metadata.get("Name", "").lower())
     inventory = [package_notices(dist, output) for dist in installed]
+    python_notices = []
     python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
     if python_license.is_file():
         shutil.copy2(python_license, output / "Python-LICENSE.txt")
+        python_notices.append("Python-LICENSE.txt")
+    # Notices for third-party code compiled into the interpreter and standard library.
+    for reference in python_supplements(platform.python_version()):
+        shutil.copyfile(ROOT / "third_party" / reference, output / Path(reference).name)
+        python_notices.append(Path(reference).name)
     native_notices = collect_capture_notices(output)
-    (output / "inventory.json").write_text(json.dumps({"python": sys.version, "packages": inventory, "libpcap_notices": native_notices}, indent=2) + "\n", encoding="utf-8")
-    shutil.copytree(ROOT / "third_party", output / "reference", dirs_exist_ok=True)
+    add_opencv_supplements(output, inventory, collect_runtime_build(output, installed))
+    (output / "inventory.json").write_text(json.dumps({"python": sys.version, "python_notices": python_notices, "packages": inventory, "libpcap_notices": native_notices}, indent=2) + "\n", encoding="utf-8")
+    # The reference texts, without those that only another platform's build uses.
+    shutil.rmtree(output / "reference", ignore_errors=True)
+    shutil.copytree(ROOT / "third_party", output / "reference",
+                    ignore=reference_filter(ROOT / "third_party", BUILD_PLATFORMS[sys.platform]))
     shutil.copy2(ROOT / "docs/LICENSING.md", output / "LICENSING.md")
-    collect_runtime_build(output, installed)
     if args.native_toc:
         unresolved = collect_native_notices(output, args.native_toc, installed)
         if unresolved and args.strict_native:

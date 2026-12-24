@@ -56,12 +56,16 @@ def test_native_inventory_keeps_unknown_input_open_for_review(tmp_path, monkeypa
     assert report["binaries"][0]["notice_coverage"] == "needs-review"
 
 
+# A real notice is longer than a line that only says where the licence is kept.
+TERMS = "\nRedistribution and use in source and binary forms, with or without modification, are permitted.\n" * 4
+
+
 def test_native_dependency_notice_and_source_package_version_are_retained(tmp_path, monkeypatch):
     collector = load_script("collect_licenses")
     binary = tmp_path / "library.so"
     binary.write_bytes(b"native input")
     notice = tmp_path / "copyright"
-    notice.write_text("Complete upstream notice")
+    notice.write_text("Complete upstream notice" + TERMS)
     toc = tmp_path / "COLLECT-00.toc"
     toc.write_text(repr(([('library.so', str(binary), 'BINARY')],)))
     monkeypatch.setattr(collector.sys, "platform", "linux")
@@ -72,7 +76,7 @@ def test_native_dependency_notice_and_source_package_version_are_retained(tmp_pa
     report = json.loads((tmp_path / "native-inventory.json").read_text())
     entry, = report["binaries"]
     assert entry["owner"]["source_version"] == "1.2-3"
-    assert (tmp_path / entry["license_files"][0]).read_text() == "Complete upstream notice"
+    assert (tmp_path / entry["license_files"][0]).read_text() == "Complete upstream notice" + TERMS
 
 
 def test_macos_native_notices_follow_the_input_keg_not_the_current_formula(tmp_path, monkeypatch):
@@ -82,7 +86,7 @@ def test_macos_native_notices_follow_the_input_keg_not_the_current_formula(tmp_p
     (keg / "lib").mkdir()
     (keg / ".brew/python@3.12.rb").write_text('class PythonAT312 < Formula\nend\n')
     (keg / "INSTALL_RECEIPT.json").write_text('{"built_as_bottle":true}')
-    (keg / "LICENSE").write_text("Exact installed Python distribution notice")
+    (keg / "LICENSE").write_text("Exact installed Python distribution notice" + TERMS)
     binary = keg / "lib/Python"
     binary.write_bytes(b"native input")
     toc = tmp_path / "COLLECT-00.toc"
@@ -94,7 +98,7 @@ def test_macos_native_notices_follow_the_input_keg_not_the_current_formula(tmp_p
     assert entry["owner"]["version"] == "3.12.9"
     assert entry["owner"]["kind"] == "homebrew-package"
     retained = [(tmp_path / file).read_text() for file in entry["license_files"]]
-    assert "Exact installed Python distribution notice" in retained
+    assert "Exact installed Python distribution notice" + TERMS in retained
     assert '{"built_as_bottle":true}' in retained
 
 

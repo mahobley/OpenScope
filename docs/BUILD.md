@@ -24,7 +24,9 @@ that all native CVEs or corresponding-source obligations have been resolved.
 
 **macOS:** release packaging requires the locally rebuilt runtime described below.
 It replaces the previously audited vulnerable OpenCV/FFmpeg native stack and
-Pillow's PNG/TIFF copies. Existing upstream Mac wheels are not release inputs.
+Pillow's PNG/TIFF copies. Upstream OpenCV wheels are not release inputs. The
+upstream Pillow wheel is one, because those two libraries are replaced inside
+it; NumPy and the pure Python packages come from their upstream wheels unchanged.
 
 **Linux:** use the isolated native runtime below. It preserves Qt GUI support
 and rebuilds LGPL FFmpeg 8.1.3 with OpenH264. Its Conda OpenCV distribution uses
@@ -129,6 +131,19 @@ after freezing; the first run also downloads those source archives. Linux
 packaging uses that isolated Conda prefix directly because PyInstaller's Conda
 support does not work inside a nested virtual environment. Ordinary pip installs
 must not overwrite its OpenCV/Pillow/NumPy native dependencies.
+
+To prepare the release source and notice archives after the build, from the
+repository root:
+
+```bash
+conda list --prefix build/native-conda --explicit > build/conda-explicit.txt
+build/native-conda/bin/python scripts/prepare_linux_ubuntu_sources.py
+build/native-conda/bin/python scripts/package_linux_sources.py
+```
+
+The second command downloads the exact Ubuntu source packages for the system
+libraries the app bundles; see "Ubuntu sources for the Linux package" in the
+[licensing guide](LICENSING.md).
 
 An AppImage is written under `dist/`. Make it executable to launch it.
 Some distributions require a FUSE runtime for AppImage mounting. The desktop
