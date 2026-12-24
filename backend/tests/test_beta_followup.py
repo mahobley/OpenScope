@@ -92,7 +92,7 @@ def test_viewer_external_destination_and_restart(tmp_path, monkeypatch, restore,
     monkeypatch.setattr(viewer, "udp_payload", lambda packet: packet)
     for name in ("extract_temperature_c", "extract_tilt_degrees", "extract_roll_degrees"):
         monkeypatch.setattr(viewer, name, lambda _: None)
-    monkeypatch.setattr(viewer, "decode_packet_frame", lambda *_: (1, np.zeros((2, 3), np.uint8), b""))
+    monkeypatch.setattr(viewer, "decode_packet_frame", lambda *_: (1, np.zeros((2, 3), np.uint8), b"", b"\xff\xd8jpeg\xff\xd9"))
     monkeypatch.setattr(viewer.cv2, "destroyAllWindows", lambda: None)
     if not available:
         def reject(path):
@@ -103,8 +103,8 @@ def test_viewer_external_destination_and_restart(tmp_path, monkeypatch, restore,
     assert viewer.main() == 0
     status = browsers[0].state.snapshot()[1]
     assert status["paths_confirmed"] is available
-    assert bool(list(external.rglob("*_raw_rotated.png"))) is available
-    assert not list(internal.rglob("*_raw_rotated.png"))
+    assert bool(list(external.rglob("frame_*.jpg"))) is available
+    assert not list(internal.rglob("frame_*.jpg"))
     assert Preferences(settings).read()["output_paths"]["snapshots"] == paths["snapshots"]
 
 

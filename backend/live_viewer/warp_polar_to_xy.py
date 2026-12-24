@@ -1,27 +1,9 @@
 #!/usr/bin/env python3
-"""
-Warp Sonar-ish extracted JPEG frames from (theta, range) space to an X/Y image.
+"""Convert OpenScope recordings to fan images without a live viewer.
 
-Assumption, based on the captures/scripts in this conversation:
-  - Extracted JPEG is grayscale, shape roughly 511 rows x 512 cols.
-  - JPEG rows are beams/angles (theta).
-  - JPEG columns are range bins/distances.
-  - The corresponding .prejpg.bin contains:
-      68-byte metadata header
-      511 little-endian float32 theta values at offset 68
-      padding until the JPEG starts
-
-This script works on:
-  1) A single JPG plus its .prejpg.bin,
-  2) A directory of frame_XXXXXX.jpg files with matching frame_XXXXXX.prejpg.bin files, or
-  3) A saved live-viewer frame_XXXXXX_raw_rotated.png plus frame_XXXXXX_theta.csv.
-
-Example:
-  python warp_polar_to_xy.py sonar_out/frame_000123.jpg --pre sonar_out/frame_000123.prejpg.bin --out frame_000123_xy.png
-
-Batch:
-  python warp_polar_to_xy.py sonar_out --out xy_out --make-contact-sheet
-
+JPEG rows are beams and columns are range bins. OpenScope 0.1 PNGs
+already have the counter-clockwise rotation needed for display.
+Run with --help for the supported metadata sources.
 Color schemes:
   orange      black -> red/orange -> yellow -> white, default
   light-gray  black -> silver -> white
@@ -36,12 +18,19 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import sys
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Iterable, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+try:
+    from live_viewer.frame_file import JPEG_SOI, SEGMENT_MARKER, TRAILER_MAGIC, read_frame_file
+except ImportError:  # run as a standalone script from this folder
+    from frame_file import JPEG_SOI, SEGMENT_MARKER, TRAILER_MAGIC, read_frame_file
 
 
 ColorStop = Tuple[float, Tuple[int, int, int]]
@@ -95,19 +84,45 @@ COLOR_SCHEMES: dict[str, Tuple[ColorStop, ...]] = {
 
 
 def read_theta_table(prejpg_path: Path, n_theta: int, offset: int = 68) -> np.ndarray:
-    """Read n_theta little-endian float32 theta values from the pre-JPEG block."""
+    """Read n_theta little-endian float32 theta values from the pre-JPEG block.
+
+    ``prejpg_path`` is a .prejpg.bin file or an OpenScope frame JPEG.
+    """
     data = prejpg_path.read_bytes()
+    if data.startswith(JPEG_SOI) and prejpg_path.suffix.lower() != ".bin":
+        frame = checked_frame(data)
+        if frame is None:
+            raise ValueError(f"{prejpg_path} has no embedded OpenScope metadata")
+        data = frame.prejpg
+    return theta_from_block(data, n_theta, offset, prejpg_path)
+
+
+def checked_frame(data: bytes):
+    frame = read_frame_file(data)
+    if frame is not None and not frame.image_intact:
+        raise ValueError("JPEG checksum mismatch")
+    if frame is None and (data.startswith(JPEG_SOI + SEGMENT_MARKER) or data.endswith(TRAILER_MAGIC)):
+        raise ValueError("damaged or unsupported OpenScope metadata")
+    return frame
+
+
+def theta_from_block(data: bytes, n_theta: int, offset: int, prejpg_path: Path) -> np.ndarray:
     need = offset + n_theta * 4
     if len(data) < need:
         raise ValueError(f"{prejpg_path} is too short for {n_theta} theta floats at offset {offset}")
     theta = np.frombuffer(data[offset:need], dtype="<f4").astype(np.float64)
 
-    # Basic sanity check. The table should be monotonic and roughly in radians.
+    return validate_theta(theta, prejpg_path)
+
+
+def validate_theta(theta: np.ndarray, source: Path) -> np.ndarray:
+    if theta.size < 2 or not np.isfinite(theta).all():
+        raise ValueError(f"{source} needs at least two finite angles")
     diffs = np.diff(theta)
     if not (np.all(diffs > 0) or np.all(diffs < 0)):
-        raise ValueError(f"theta table in {prejpg_path} is not monotonic")
+        raise ValueError(f"theta table in {source} is not monotonic")
     if np.nanmax(np.abs(theta)) > math.pi * 1.25:
-        raise ValueError(f"theta table in {prejpg_path} does not look like radians")
+        raise ValueError(f"theta table in {source} does not look like radians")
     return theta
 
 
@@ -119,16 +134,13 @@ def read_theta_csv(theta_csv_path: Path, n_theta: Optional[int] = None) -> np.nd
         if reader.fieldnames is None or "theta_degrees" not in reader.fieldnames:
             raise ValueError(f"{theta_csv_path} must contain a theta_degrees column")
         for row in reader:
-            values.append(float(row["theta_degrees"]))
+            values.append(float(row["theta_degrees"] or "nan"))
 
     if n_theta is not None and len(values) != n_theta:
         raise ValueError(f"{theta_csv_path} has {len(values)} theta rows, but image has {n_theta} rows")
 
     theta = np.radians(np.asarray(values, dtype=np.float64))
-    diffs = np.diff(theta)
-    if not (np.all(diffs > 0) or np.all(diffs < 0)):
-        raise ValueError(f"theta table in {theta_csv_path} is not monotonic")
-    return theta
+    return validate_theta(theta, theta_csv_path)
 
 
 def polar_image_as_range_theta(img: np.ndarray, theta_count: int) -> np.ndarray:
@@ -397,6 +409,63 @@ def polar_image_to_xy(
     return out_path
 
 
+def read_summary(path: Path, shape: tuple[int, int]) -> tuple[Path, Optional[float]]:
+    """Read the 0.1.0 summary, which references a sibling angle CSV."""
+    fields = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition(":")
+        fields[key.strip()] = value.strip()
+    for key, expected in zip(("source_polar_rows_theta", "source_polar_columns_range"), shape):
+        if key in fields and int(fields[key]) != expected:
+            raise ValueError(f"{path}: {key} does not match the image")
+    name = fields.get("theta_csv")
+    if not name or name == "unavailable" or Path(name).name != name:
+        raise ValueError(f"{path} needs a sibling theta_csv file")
+    meters = fields.get("estimated_selected_range_meters")
+    distance = None if meters in (None, "unknown", "unavailable", "n/a", "") else float(meters)
+    if distance is not None and (not math.isfinite(distance) or distance <= 0):
+        raise ValueError(f"{path} has an invalid range")
+    return path.with_name(name), distance
+
+
+def load_polar_frame(
+    image: Path, metadata: Optional[Path] = None, *, rotated: Optional[bool] = None,
+) -> tuple[np.ndarray, np.ndarray, Optional[float]]:
+    """Return range-by-beam pixels, beam angles in radians and optional meters.
+
+    A directory supplies per-frame sidecars. An explicit file overrides the
+    angle source, while embedded checksums are always verified.
+    """
+    data = image.read_bytes()
+    frame = checked_frame(data) if data.startswith(JPEG_SOI) else None
+    with Image.open(BytesIO(frame.jpeg if frame else data)) as source:
+        pixels = np.asarray(source.convert("L"))
+    if rotated is None:
+        rotated = image.suffix.lower() == ".png"
+    if not rotated:
+        pixels = np.rot90(pixels)
+    beams = pixels.shape[1]
+    if metadata is None or metadata == image or metadata.is_dir():
+        if frame is not None:
+            return pixels, theta_from_block(frame.prejpg, beams, 68, image), None
+        folder = metadata if metadata and metadata.is_dir() else image.parent
+        stem = image.stem.removesuffix("_raw_rotated")
+        suffixes = ("_warp_metadata.txt", "_theta.csv", ".prejpg.bin") if rotated else (
+            ".prejpg.bin", "_warp_metadata.txt", "_theta.csv")
+        metadata = next((folder / (stem + ext) for ext in suffixes
+                         if (folder / (stem + ext)).is_file()), None)
+        if metadata is None:
+            raise ValueError("no OpenScope metadata or matching angle sidecar")
+    distance = None
+    if metadata.suffix.lower() == ".txt":
+        metadata, distance = read_summary(metadata, (beams, pixels.shape[0]))
+    if metadata.suffix.lower() == ".csv":
+        theta = read_theta_csv(metadata, beams)
+    else:
+        theta = read_theta_table(metadata, beams)
+    return pixels, theta, distance
+
+
 def polar_jpeg_to_xy(
     jpg_path: Path,
     prejpg_path: Path,
@@ -411,10 +480,8 @@ def polar_jpeg_to_xy(
     forward_is_up: bool = True,
     color_scheme: str = "orange",
 ) -> Path:
-    """Warp one extracted JPEG using theta from its .prejpg.bin metadata."""
-    img = np.asarray(Image.open(jpg_path).convert("L"))
-    theta = read_theta_table(prejpg_path, n_theta=img.shape[0])
-    img = np.rot90(img, k=1)
+    """Warp a raw JPEG with embedded or separately stored angles."""
+    img, theta, _ = load_polar_frame(jpg_path, prejpg_path)
     return polar_image_to_xy(
         img=img,
         theta=theta,
@@ -447,8 +514,7 @@ def saved_live_frame_to_xy(
     color_scheme: str = "orange",
 ) -> Path:
     """Warp a saved live-viewer raw PNG using theta from frame_XXXXXX_theta.csv."""
-    img = np.asarray(Image.open(image_path).convert("L"))
-    theta = read_theta_csv(theta_csv_path)
+    img, theta, _ = load_polar_frame(image_path, theta_csv_path, rotated=True)
     return polar_image_to_xy(
         img=img,
         theta=theta,
@@ -466,50 +532,34 @@ def saved_live_frame_to_xy(
 
 
 def default_pre_for_jpg(jpg: Path) -> Path:
-    # frame_000123.jpg -> frame_000123.prejpg.bin
     return jpg.with_suffix(".prejpg.bin")
 
 
-def iter_jobs(input_path: Path, pre: Optional[Path], out: Path) -> Iterable[Tuple[Path, Path, Path]]:
-    if input_path.is_dir():
-        out.mkdir(parents=True, exist_ok=True)
-        for jpg in sorted(input_path.glob("*.jpg")):
-            prejpg = default_pre_for_jpg(jpg)
-            if prejpg.exists():
-                yield jpg, prejpg, out / f"{jpg.stem}_xy.png"
-    else:
-        if pre is None:
-            pre = default_pre_for_jpg(input_path)
-        if out.suffix.lower() not in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
-            out.mkdir(parents=True, exist_ok=True)
-            out_file = out / f"{input_path.stem}_xy.png"
-        else:
-            out_file = out
-        yield input_path, pre, out_file
-
-
 def default_theta_csv_for_image(image_path: Path) -> Path:
-    if image_path.name.endswith("_raw_rotated.png"):
-        return image_path.with_name(image_path.name.replace("_raw_rotated.png", "_theta.csv"))
-    return image_path.with_name(f"{image_path.stem}_theta.csv")
+    return image_path.with_name(image_path.stem.removesuffix("_raw_rotated") + "_theta.csv")
 
 
-def iter_theta_csv_jobs(input_path: Path, theta_csv: Optional[Path], out: Path) -> Iterable[Tuple[Path, Path, Path]]:
+def iter_theta_csv_jobs(input_path: Path, theta_csv: Optional[Path], out: Path):
+    """Retain the legacy iterator for callers processing only rotated PNGs."""
+    for image, _, target in iter_jobs(input_path, theta_csv, out):
+        if not input_path.is_dir() or image.name.endswith("_raw_rotated.png"):
+            source = theta_csv or default_theta_csv_for_image(image)
+            if not input_path.is_dir() or source.exists():
+                yield image, source, target
+
+
+def iter_jobs(input_path: Path, pre: Optional[Path], out: Path) -> Iterable[Tuple[Path, Path, Path]]:
+    """Pass the image itself as the metadata path for automatic discovery."""
     if input_path.is_dir():
         out.mkdir(parents=True, exist_ok=True)
-        for image_path in sorted(input_path.glob("*_raw_rotated.png")):
-            theta_path = default_theta_csv_for_image(image_path)
-            if theta_path.exists():
-                yield image_path, theta_path, out / f"{image_path.stem}_xy.png"
+        for image in sorted(input_path.iterdir()):
+            if image.is_file() and (image.suffix.lower() in {".jpg", ".jpeg"}
+                                    or image.name.endswith("_raw_rotated.png")):
+                yield image, pre or image, out / f"{image.stem}_xy.png"
     else:
-        if theta_csv is None:
-            theta_csv = default_theta_csv_for_image(input_path)
-        if out.suffix.lower() not in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
-            out.mkdir(parents=True, exist_ok=True)
-            out_file = out / f"{input_path.stem}_xy.png"
-        else:
-            out_file = out
-        yield input_path, theta_csv, out_file
+        if out.suffix.lower() not in {".png", ".jpg", ".jpeg", ".tif", ".tiff"} or out.is_dir():
+            out = out / f"{input_path.stem}_xy.png"
+        yield input_path, pre or input_path, out
 
 
 def make_contact_sheet(paths: list[Path], out_path: Path, thumb_w: int = 240, cols: int = 4) -> None:
@@ -535,10 +585,13 @@ def make_contact_sheet(paths: list[Path], out_path: Path, thumb_w: int = 240, co
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Warp extracted sonar theta/range JPEGs into X/Y fan images.")
-    ap.add_argument("input", type=Path, help="frame.jpg, frame_XXXXXX_raw_rotated.png, or a matching frame directory")
-    ap.add_argument("--pre", type=Path, default=None, help="matching .prejpg.bin for single-image mode")
-    ap.add_argument("--theta-csv", type=Path, default=None, help="matching frame_XXXXXX_theta.csv for saved live-viewer PNGs")
-    ap.add_argument("--input-rotated-ccw", action="store_true", help="accepted for compatibility; rotated raw PNGs are handled directly")
+    ap.add_argument("input", type=Path, help="frame.jpg, frame_XXXXXX_raw_rotated.png, or a frame directory")
+    sources = ap.add_mutually_exclusive_group()
+    sources.add_argument("--pre", type=Path, help="separate .prejpg.bin block")
+    sources.add_argument("--theta-csv", type=Path, help="CSV with theta_degrees for a JPEG or rotated PNG")
+    sources.add_argument("--metadata", type=Path, help="0.1 summary, angle CSV or binary block")
+    sources.add_argument("--metadata-dir", type=Path, help="directory of matching per-frame sidecars")
+    ap.add_argument("--input-rotated-ccw", action="store_true", help="input is already rotated counter-clockwise")
     ap.add_argument("--out", type=Path, default=Path("xy_out"), help="output PNG path, or output directory for batch mode")
     ap.add_argument("--width", type=int, default=900, help="output image width")
     ap.add_argument("--height", type=int, default=900, help="output image height")
@@ -560,52 +613,47 @@ def main() -> None:
     ap.add_argument("--make-contact-sheet", action="store_true", help="batch mode: write xy_contact_sheet.jpg")
     args = ap.parse_args()
 
+    if args.width <= 0 or args.height <= 0:
+        ap.error("image dimensions must be positive")
+    if not args.input.exists():
+        ap.error(f"missing input: {args.input}")
+    if args.metadata_dir and not args.metadata_dir.is_dir():
+        ap.error("--metadata-dir must be an existing directory")
+    source = args.pre or args.theta_csv or args.metadata or args.metadata_dir
+    if source and not source.exists():
+        ap.error(f"missing metadata source: {source}")
+    if args.max_range is not None and (not math.isfinite(args.max_range) or args.max_range <= 0):
+        ap.error("--max-range must be positive and finite")
     written: list[Path] = []
-    if args.theta_csv is not None or args.input_rotated_ccw:
-        for image_path, theta_path, out_file in iter_theta_csv_jobs(args.input, args.theta_csv, args.out):
-            print(f"warping {image_path.name} using {theta_path.name} -> {out_file}")
-            written.append(
-                saved_live_frame_to_xy(
-                    image_path=image_path,
-                    theta_csv_path=theta_path,
-                    out_path=out_file,
-                    input_rotated_ccw=args.input_rotated_ccw,
-                    out_width=args.width,
-                    out_height=args.height,
-                    max_range=args.max_range,
-                    range_offset_bins=args.range_offset_bins,
-                    theta_offset_deg=args.theta_offset_deg,
-                    flip_theta=args.flip_theta,
-                    flip_range=args.flip_range,
-                    forward_is_up=not args.forward_down,
-                    color_scheme=args.colorscheme,
-                )
-            )
-    else:
-        for jpg, prejpg, out_file in iter_jobs(args.input, args.pre, args.out):
-            print(f"warping {jpg.name} using {prejpg.name} -> {out_file}")
-            written.append(
-                polar_jpeg_to_xy(
-                    jpg_path=jpg,
-                    prejpg_path=prejpg,
-                    out_path=out_file,
-                    out_width=args.width,
-                    out_height=args.height,
-                    max_range=args.max_range,
-                    range_offset_bins=args.range_offset_bins,
-                    theta_offset_deg=args.theta_offset_deg,
-                    flip_theta=args.flip_theta,
-                    flip_range=args.flip_range,
-                    forward_is_up=not args.forward_down,
-                    color_scheme=args.colorscheme,
-                )
-            )
-
+    written_paths = set()
+    failures = 0
+    for image, metadata, output in iter_jobs(args.input, source, args.out):
+        try:
+            if output in written_paths:
+                raise ValueError(f"another input already produced {output}")
+            if output.resolve() == image.resolve():
+                raise ValueError("choose an output different from the original image")
+            rotated = args.input_rotated_ccw or image.suffix.lower() == ".png"
+            pixels, theta, _ = load_polar_frame(image, metadata, rotated=rotated)
+            written.append(polar_image_to_xy(
+                img=pixels, theta=theta, out_path=output,
+                out_width=args.width, out_height=args.height,
+                max_range=args.max_range,
+                range_offset_bins=args.range_offset_bins, theta_offset_deg=args.theta_offset_deg,
+                flip_theta=args.flip_theta, flip_range=args.flip_range,
+                forward_is_up=not args.forward_down, color_scheme=args.colorscheme,
+            ))
+            written_paths.add(output)
+        except (ValueError, OSError, csv.Error) as exc:
+            failures += 1
+            print(f"Skipping {image}: {exc}", file=sys.stderr)
     print(f"wrote {len(written)} warped image(s)")
     if args.make_contact_sheet and written:
-        sheet = args.out / "xy_contact_sheet.jpg" if args.out.suffix == "" else args.out.with_name("xy_contact_sheet.jpg")
+        sheet = written[0].parent / "xy_contact_sheet.jpg"
         make_contact_sheet(written[:24], sheet)
         print(f"contact sheet: {sheet}")
+    if failures or not written:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

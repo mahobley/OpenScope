@@ -38,7 +38,6 @@
           <strong>No incoming sonar signal</strong>
           <p id="empty-detail">Waiting for the first decoded sonar frame.</p>
           <div id="empty-enable-callout" class="empty-enable-callout">
-            <span>First time starting the system?</span>
             <button data-action="toggle_sonar" id="empty-enable" class="accent" type="button">Enable sonar</button>
           </div>
           <small id="empty-guidance">Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears.</small>
@@ -61,7 +60,7 @@
         <div class="viewer">
         <img id="echogram" alt="Scrolling echogram">
         <div id="echogram-empty">Building echogram history…</div>
-        <button data-action="save_echogram_frame" class="frame-save" id="save-echogram-frame">save ecchogram</button>
+        <button data-action="save_echogram_frame" class="frame-save" id="save-echogram-frame">Save echogram</button>
         </div>
         <div class="disabled-banner sonar-disabled-banner" hidden>Sonar disabled · Last received frame</div>
         </div>
@@ -181,13 +180,13 @@
                 <button type="button" data-folder-target="recording-path" data-preserve-filename>Choose folder…</button>
               </span>
             </label>
-            <label>Echogram PNG base file
+            <label>Echogram base file
               <span class="path-picker">
-                <input id="echogram-recording-path" aria-label="Echogram PNG output path">
+                <input id="echogram-recording-path" aria-label="Echogram output path">
                 <button type="button" data-folder-target="echogram-recording-path" data-preserve-filename>Choose folder…</button>
               </span>
             </label>
-            <label>PNGs, metadata &amp; snapshots folder
+            <label>JPEG frames &amp; snapshots folder
               <span class="path-picker">
                 <input id="snapshot-path" aria-label="Saved frames output folder">
                 <button type="button" data-folder-target="snapshot-path">Choose folder…</button>
@@ -219,20 +218,20 @@
               </div>
               <label>Sonar recording format
                 <select id="recording-format" aria-label="Sonar recording format" disabled>
-                  <option value="both">Video + PNGs with metadata</option>
+                  <option value="both">Video + JPEG frames with metadata</option>
                   <option value="video">Video only</option>
-                  <option value="png">PNGs with metadata only</option>
+                  <option value="frames">JPEG frames with metadata only</option>
                 </select>
               </label>
               <small class="recording-format-guidance">Applies to manual sonar recording and autosave. Stop sonar recording before changing formats.</small>
               <div class="record-buttons">
                 <div>
                   <button data-action="toggle_recording" id="recording">Record sonar</button>
-                  <div class="recording-timer" id="recording-timer" hidden>00:00.00</div>
+                  <div class="recording-timer" id="recording-timer" hidden>00:00</div>
                 </div>
                 <div>
                   <button data-action="toggle_echogram_recording" id="echogram-recording">Start echogram capture</button>
-                  <div class="recording-timer" id="echogram-recording-timer" hidden>00:00.00</div>
+                  <div class="recording-timer" id="echogram-recording-timer" hidden>00:00</div>
                 </div>
               </div>
             </div>
@@ -243,9 +242,9 @@
               </div>
               <div class="autosave-fields">
                 <label><input type="checkbox" id="autosave-raw"> Sonar recording</label>
-                <label><input type="checkbox" id="autosave-echogram"> Echogram PNG</label>
+                <label><input type="checkbox" id="autosave-echogram"> Echogram</label>
                 <label>Segment length (minutes)
-                  <input type="number" id="autosave-minutes" min="0.1" max="1440" step="0.1" value="10">
+                  <input type="number" id="autosave-minutes" min="0.1" max="1440" step="0.1" value="5">
                 </label>
               </div>
               <div class="autosave-actions">

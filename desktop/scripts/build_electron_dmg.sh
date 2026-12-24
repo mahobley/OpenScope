@@ -50,4 +50,5 @@ done
 npm ci
 npm run build:mac
 
-echo "DMG ready: $repo_dir/dist/OpenScope-0.1.0-arm64.dmg"
+version=$(node -p "require('./package.json').version")
+echo "DMG ready: $repo_dir/dist/OpenScope-$version-arm64.dmg"

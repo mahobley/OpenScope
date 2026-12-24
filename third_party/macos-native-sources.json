@@ -64,7 +64,7 @@
       "uncompressed_bytes": 3579037,
       "directory": "zlib-1.3.2",
       "hash_source": "observed upstream HTTPS download; signature review pending",
-      "url": "https://zlib.net/zlib-1.3.2.tar.xz"
+      "url": "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz"
     }
   ],
   "pillow_wheel": {

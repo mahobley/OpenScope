@@ -37,6 +37,7 @@ RANGE_PACKET_SUFFIX = bytes.fromhex("16 53 46 42")
 SONAR_PACKET_PREFIX = bytes.fromhex("d2 07 ef be 0a 00 00 00 01 07 07 01 02 01 00 a9 01")
 ENABLE_SONAR_PACKET = SONAR_PACKET_PREFIX + b"\x00"
 DISABLE_SONAR_PACKET = SONAR_PACKET_PREFIX + b"\x01"
+SONAR_DISPATCH_TIMEOUT_SECONDS = 15.0
 
 
 def build_range_packet(range_value: RangeValue) -> bytes:
@@ -70,10 +71,29 @@ class SonarStateTracker:
         self._sonar_attempts = 0
         self._last_sonar_attempt_at: Optional[float] = None
         self._sonar_enable_request_count = 0
+        self._sonar_dispatch_deadline: Optional[float] = None
+        self._next_sonar_dispatch_poll = 0.0
+        # The engine's id for the newest request, kept after the request
+        # ends so its outcome can still be reported against it.
+        self._sonar_request_id: Optional[int] = None
+        # The engine's serial for the send being watched; a retry names it.
+        self._sonar_dispatch_serial: Optional[int] = None
+        # True while the pending Disable is the engine's own session restore
+        # and has not gone out yet.
+        self._following_sonar_restore = False
+        # The engine's serial for the restore followed last, so the same
+        # restore is not taken up a second time after it fails.
+        self._followed_restore_serial: Optional[int] = None
+        self._restore_queries_unanswered = 0
 
     @property
     def pending_sonar_enabled(self) -> Optional[bool]:
         return self._pending_sonar_enabled
+
+    @property
+    def sonar_restore_waiting(self) -> bool:
+        """A restored Disable has yet to go out; the user may replace it."""
+        return self._following_sonar_restore
 
     @property
     def requested_sonar_enabled(self) -> Optional[bool]:
@@ -81,11 +101,15 @@ class SonarStateTracker:
             return self._pending_sonar_enabled
         return self.current_sonar_enabled
 
-    def _accept_sonar_request(self, enabled: bool) -> None:
+    def _accept_sonar_request(self, enabled: bool, *, queued: bool = False) -> None:
         self.last_requested_sonar_enabled = enabled
         self.sonar_transition_state = "pending"
         self._pending_sonar_enabled = enabled
         self._sonar_request_started = time.monotonic()
+        self._sonar_dispatch_deadline = (
+            self._sonar_request_started + SONAR_DISPATCH_TIMEOUT_SECONDS if queued else None
+        )
+        self._next_sonar_dispatch_poll = self._sonar_request_started
         if enabled and self._sonar_enable_request_count == 0:
             self._sonar_request_timeout_seconds = (
                 self.FIRST_ENABLE_REQUEST_TIMEOUT_SECONDS
@@ -97,30 +121,113 @@ class SonarStateTracker:
         self._last_sonar_attempt_at = self._sonar_request_started
         self._sonar_attempts = 1
         self._frame_at_sonar_request = self._last_sonar_frame_at
+        self._sonar_request_id = None
+        self._sonar_dispatch_serial = None
+        self._following_sonar_restore = False
+        self._restore_queries_unanswered = 0
 
     def _finish_sonar_request(self, enabled: bool) -> None:
         self.current_sonar_enabled = enabled
+        self._clear_sonar_request()
+        self.sonar_transition_state = "confirmed"
+        if enabled:
+            self._flush_pending_ranges()
+
+    def _sonar_dispatch_status(self) -> bytes:
+        """Read the status of a queued request from the emulator."""
+        raise NotImplementedError
+
+    def _observe_sonar_dispatch(self, now: float) -> Optional[str]:
+        if self._sonar_dispatch_deadline is None:
+            return None
+        if now < min(self._next_sonar_dispatch_poll, self._sonar_dispatch_deadline):
+            return "queued"
+        self._next_sonar_dispatch_poll = now + 0.25
+        status = self._sonar_dispatch_status()
+        if status == b"SENT":
+            self._sonar_dispatch_deadline = None
+            self._following_sonar_restore = False
+            self._last_sonar_attempt_at = now
+            # Only the first dispatch starts the confirmation window.
+            if self._sonar_attempts == 1:
+                self._sonar_request_started = now
+                self._frame_at_sonar_request = self._last_sonar_frame_at
+            return None
+        if status != b"EXPIRED" and now < self._sonar_dispatch_deadline:
+            return "queued"
+        if self._sonar_attempts > 1:
+            # A prior send may already have worked. Evaluate stream evidence.
+            self._sonar_dispatch_deadline = None
+            return None
+        disable = self._pending_sonar_enabled is False
+        self._clear_sonar_request()
+        self.sonar_transition_state = "failed"
+        if disable:
+            self._retire_sonar_request()
+        return "sonar_dispatch_failed"
+
+    def _clear_sonar_request(self) -> None:
+        self._following_sonar_restore = False
         self._pending_sonar_enabled = None
         self._sonar_request_started = None
         self._sonar_request_timeout_seconds = None
         self._frame_at_sonar_request = None
         self._last_sonar_attempt_at = None
         self._sonar_attempts = 0
-        self.sonar_transition_state = "confirmed"
-        if enabled:
-            self._flush_pending_ranges()
+        self._sonar_dispatch_deadline = None
 
     def _resend_pending_sonar(self, enabled: bool) -> bool:
         """Subclasses resend one transition command without resetting state."""
         raise NotImplementedError
 
+    # After this many unanswered questions in a row the engine is taken to
+    # have no restore under way, so a dead engine cannot hold a request open.
+    RESTORE_QUERY_ATTEMPTS = 3
+
+    def _follow_sonar_restore(self) -> Optional[bool]:
+        """Make a Disable the engine is restoring the pending request.
+
+        True if a restore not yet followed was under way, False if the engine
+        said there is none, None if it did not answer. Only a client behind
+        the engine has a restore to follow.
+        """
+        return False
+
+    def _check_sonar_restore(self) -> Optional[bool]:
+        """Follow a restore if there is one; None means ask again later.
+
+        A reconnect makes the engine send the user's Disable again for the new
+        session. That send, not the one this client was watching, decides the
+        outcome, so it is looked for before a retry, before a timeout, and
+        when images arrive unexpectedly.
+        """
+        followed = self._follow_sonar_restore()
+        if followed is None:
+            self._restore_queries_unanswered += 1
+            if self._restore_queries_unanswered < self.RESTORE_QUERY_ATTEMPTS:
+                return None
+            followed = False
+        self._restore_queries_unanswered = 0
+        return followed
+
+    def _sonar_retry_due(self, now: float) -> bool:
+        return (
+            self._pending_sonar_enabled is not None
+            and self._last_sonar_attempt_at is not None
+            and self._sonar_attempts < self.SONAR_MAX_ATTEMPTS
+            and now - self._last_sonar_attempt_at >= self.SONAR_RETRY_INTERVAL_SECONDS
+        )
+
+    def _retire_sonar_request(self) -> None:
+        """Tell the engine the newest Disable no longer holds.
+
+        The engine restores the user's last request at every reconnect. Once
+        this client shows sonar enabled despite a Disable, replaying that
+        Disable would stop a stream the user sees as on.
+        """
+
     def _retry_pending_sonar(self, now: float) -> None:
-        if (
-            self._pending_sonar_enabled is None
-            or self._last_sonar_attempt_at is None
-            or self._sonar_attempts >= self.SONAR_MAX_ATTEMPTS
-            or now - self._last_sonar_attempt_at < self.SONAR_RETRY_INTERVAL_SECONDS
-        ):
+        if not self._sonar_retry_due(now):
             return
         enabled = self._pending_sonar_enabled
         self._sonar_attempts += 1
@@ -136,6 +243,9 @@ class SonarStateTracker:
         """Incorporate a decoded frame and return a user-facing state event."""
         now = time.monotonic()
         self._last_sonar_frame_at = now
+        dispatch = self._observe_sonar_dispatch(now)
+        if dispatch is not None:
+            return None if dispatch == "queued" else dispatch
         if self._pending_sonar_enabled is True:
             self._finish_sonar_request(True)
             return "enabled_confirmed"
@@ -145,9 +255,21 @@ class SonarStateTracker:
                 self._sonar_request_timeout_seconds
                 or self.SONAR_REQUEST_TIMEOUT_SECONDS
             )
-            if now - self._sonar_request_started >= request_timeout:
+            expired = now - self._sonar_request_started >= request_timeout
+            if expired or self._sonar_retry_due(now):
+                # The Disable may have gone out just before a reconnect, with
+                # the new session still streaming. The engine sends it again
+                # for that session; that send is the one to wait for, and a
+                # retry of the old one would replace it.
+                followed = self._check_sonar_restore()
+                if followed:
+                    return "restoring_disabled"
+                if followed is None:
+                    return None
+            if expired:
                 self._finish_sonar_request(True)
                 self.sonar_transition_state = "failed"
+                self._retire_sonar_request()
                 return "disable_failed"
             self._retry_pending_sonar(now)
             return None
@@ -162,14 +284,27 @@ class SonarStateTracker:
             self.sonar_transition_state = "confirmed"
             return "enabled_confirmed"
         if self.current_sonar_enabled is False:
-            self.current_sonar_enabled = True
             if self.last_requested_sonar_enabled is True:
                 # A power-cycled GLS10 can resume after our bounded retry
                 # window. Live images are definitive evidence that enable
                 # eventually took effect, so clear the stale failure.
+                self.current_sonar_enabled = True
                 self.sonar_transition_state = "confirmed"
                 return "enabled_confirmed"
+            followed = self._check_sonar_restore()
+            if followed is None:
+                # No answer from the engine: decide at the next image. Calling
+                # this an unexpected stream would cancel a Disable that may
+                # be on its way.
+                return None
+            self.current_sonar_enabled = True
+            if followed:
+                # A power-cycled GLS10 restarts streaming before the engine's
+                # restored Disable reaches it. The Disable is now pending, so
+                # the stream stopping confirms it like any other.
+                return "restoring_disabled"
             self.sonar_transition_state = "failed"
+            self._retire_sonar_request()
             return "unexpected_stream"
         if self.current_sonar_enabled is None:
             self.current_sonar_enabled = True
@@ -178,20 +313,18 @@ class SonarStateTracker:
 
     def observe_sonar_silence(self) -> Optional[str]:
         """Confirm disable only after a recently live stream actually stops."""
+        now = time.monotonic()
+        dispatch = self._observe_sonar_dispatch(now)
+        if dispatch is not None:
+            return None if dispatch == "queued" else dispatch
         if self._pending_sonar_enabled is True:
             assert self._sonar_request_started is not None
-            now = time.monotonic()
             request_timeout = (
                 self._sonar_request_timeout_seconds
                 or self.SONAR_REQUEST_TIMEOUT_SECONDS
             )
             if now - self._sonar_request_started >= request_timeout:
-                self._pending_sonar_enabled = None
-                self._sonar_request_started = None
-                self._sonar_request_timeout_seconds = None
-                self._last_sonar_attempt_at = None
-                self._frame_at_sonar_request = None
-                self._sonar_attempts = 0
+                self._clear_sonar_request()
                 self.sonar_transition_state = "failed"
                 return "enable_failed"
             self._retry_pending_sonar(now)
@@ -199,7 +332,6 @@ class SonarStateTracker:
         if self._pending_sonar_enabled is not False:
             return None
         assert self._sonar_request_started is not None
-        now = time.monotonic()
         request_age = now - self._sonar_request_started
         had_recent_stream = (
             self._frame_at_sonar_request is not None
@@ -221,9 +353,17 @@ class SonarStateTracker:
             self._sonar_request_timeout_seconds
             or self.SONAR_REQUEST_TIMEOUT_SECONDS
         )
-        if request_age >= request_timeout:
+        expired = request_age >= request_timeout
+        if expired or self._sonar_retry_due(now):
+            followed = self._check_sonar_restore()
+            if followed:
+                return "restoring_disabled"
+            if followed is None:
+                return None
+        if expired:
             self._finish_sonar_request(True)
             self.sonar_transition_state = "failed"
+            self._retire_sonar_request()
             return "disable_unconfirmed"
         self._retry_pending_sonar(now)
         return None
@@ -440,9 +580,12 @@ class EmulatorControlClient(SonarStateTracker):
         self._last_range_attempt_at: Optional[float] = None
         self._pending_ranges: list[RangeValue] = []
         self._init_sonar_state()
+        self._queued_protocol = False
         self._address = ("127.0.0.1", port)
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._socket.settimeout(0.75)
+        self._session_ready: Optional[bool] = None
+        self._next_session_poll = 0.0
 
     @property
     def connected(self) -> bool:
@@ -483,8 +626,25 @@ class EmulatorControlClient(SonarStateTracker):
             self._socket.close()
             self._socket = None
 
+    @staticmethod
+    def _queued_reply(reply: bytes) -> tuple[bool, Optional[int], Optional[int]]:
+        """Whether the engine queued a request, its id, and this send's serial."""
+        state, *fields = reply.split(b":")
+        if state != b"QUEUED":
+            return False, None, None
+        request_id, serial = (
+            int(field) if field.isdigit() else None
+            for field in (fields + [b"", b""])[:2]
+        )
+        return True, request_id, serial
+
     def set_sonar_enabled(self, enabled: bool) -> bool:
-        if self._socket is None:
+        # A restore the engine has yet to send can wait up to a minute for
+        # the GLS10; the user's own request replaces it at once.
+        if self._socket is None or (
+            self.pending_sonar_enabled is not None
+            and not self._following_sonar_restore
+        ):
             return False
         value = "enable" if enabled else "disable"
         try:
@@ -493,30 +653,152 @@ class EmulatorControlClient(SonarStateTracker):
         except OSError:
             print(f"Sonar {value} command did not reach the emulator")
             return False
-        if reply != b"OK":
+        queued, request_id, serial = self._queued_reply(reply)
+        if not queued and reply != b"OK":
             print(
                 f"Sonar {value} command rejected: "
                 f"{reply.decode('ascii', 'replace')}"
             )
             return False
-        self._accept_sonar_request(enabled)
+        self._queued_protocol = queued
+        self._accept_sonar_request(enabled, queued=queued)
+        self._sonar_request_id = request_id
+        self._sonar_dispatch_serial = serial
+        # The user's request replaces any restore; one queued after it is new.
+        self._followed_restore_serial = None
         print(f"Sonar {value} request accepted; waiting for stream confirmation")
         return True
+
+    SESSION_STATUS_INTERVAL_SECONDS = 1.0
+
+    def gls10_session_ready(self) -> Optional[bool]:
+        """Whether the engine's GLS10 control session is up; cached for 1 s.
+
+        None means unknown (no reply), so callers keep their generic advice.
+        """
+        now = time.monotonic()
+        if now < self._next_session_poll:
+            return self._session_ready
+        self._next_session_poll = now + self.SESSION_STATUS_INTERVAL_SECONDS
+        reply = b""
+        if self._socket is not None:
+            try:
+                self._socket.sendto(b"session:status", self._address)
+                reply, _ = self._socket.recvfrom(64)
+            except OSError:
+                reply = b""
+        self._session_ready = {b"READY": True, b"NOT_READY": False}.get(reply)
+        return self._session_ready
+
+    def _sonar_dispatch_status(self) -> bytes:
+        if self._socket is None:
+            return b""
+        try:
+            self._socket.sendto(b"sonar:status", self._address)
+            reply, _ = self._socket.recvfrom(64)
+        except OSError:
+            return b""
+        return reply
+
+    def _follow_sonar_restore(self) -> Optional[bool]:
+        if self._socket is None:
+            return False
+        try:
+            self._socket.sendto(b"sonar:follow-restore", self._address)
+            reply, _ = self._socket.recvfrom(64)
+        except OSError:
+            return None
+        # NONE
+        # <DISABLE|ENABLE>:<serial>:<request id or ->:QUEUED:<seconds left to send>
+        # <DISABLE|ENABLE>:<serial>:<request id or ->:SENT:<seconds since sent>
+        # Asking again gets the same answer, so a lost reply costs nothing;
+        # anything else is a stray reply to another command, not a "no".
+        if reply == b"NONE":
+            return False
+        fields = reply.decode("ascii", "replace").split(":")
+        try:
+            state, progress = fields[0], fields[3]
+            serial = int(fields[1])
+            request_id = None if fields[2] == "-" else int(fields[2])
+            seconds = float(fields[4])
+        except (IndexError, ValueError):
+            return None
+        if state not in ("DISABLE", "ENABLE") or progress not in ("QUEUED", "SENT"):
+            return None
+        if state == "ENABLE" or serial == self._followed_restore_serial:
+            return False
+        self._followed_restore_serial = serial
+        # "sonar:status" reports on the restore from here on.
+        self._queued_protocol = True
+        self._accept_sonar_request(False, queued=progress == "QUEUED")
+        if progress == "QUEUED":
+            # The restore keeps the engine's own deadline: TCP 50227 can come
+            # back well after a request made now would have expired.
+            self._sonar_dispatch_deadline = self._sonar_request_started + seconds
+            self._following_sonar_restore = True
+        else:
+            # The stream may already have stopped in answer to it, so stream
+            # evidence counts from when the engine sent it. The time left to
+            # confirm still runs from now.
+            self._sonar_request_started -= seconds
+            self._sonar_request_timeout_seconds += seconds
+        self._sonar_request_id = request_id
+        self._sonar_dispatch_serial = serial
+        return True
+
+    def _retire_sonar_request(self) -> None:
+        if self._socket is None or self._sonar_request_id is None:
+            return
+        try:
+            self._socket.sendto(
+                f"sonar:retire:{self._sonar_request_id}".encode("ascii"),
+                self._address,
+            )
+            self._socket.recvfrom(64)
+        except OSError:
+            pass
 
     def _resend_pending_sonar(self, enabled: bool) -> bool:
         if self._socket is None:
             return False
         value = "enable" if enabled else "disable"
+        if self._queued_protocol:
+            # Both processes run on this host and share the monotonic clock.
+            # A lost UDP acknowledgement must not leave an unbounded retry.
+            deadline = self._sonar_request_started + self._sonar_request_timeout_seconds
+            value = f"retry-{value}:{deadline}"
+            # The engine resends only if the send named here is still its
+            # newest: a restore for a new session may have gone out since
+            # this client last asked.
+            request_id, serial = self._sonar_request_id, self._sonar_dispatch_serial
+            if request_id is not None or serial is not None:
+                value += ":-" if request_id is None else f":{request_id}"
+            if serial is not None:
+                value += f":{serial}"
+            self._sonar_dispatch_deadline = deadline
+            self._next_sonar_dispatch_poll = 0.0
         try:
             self._socket.sendto(f"sonar:{value}".encode("ascii"), self._address)
             reply, _ = self._socket.recvfrom(64)
         except OSError:
             return False
-        return reply == b"OK"
+        queued, _, serial = self._queued_reply(reply)
+        if queued and serial is not None:
+            self._sonar_dispatch_serial = serial
+        if not queued:
+            self._sonar_dispatch_deadline = None
+            state, _, newest = reply.partition(b":")
+            if state == b"SUPERSEDED" and enabled and newest.isdigit():
+                # A restore for a new session carries this Enable now. Later
+                # retries resend that one. A superseded Disable is instead
+                # followed at the next check, which restarts its timing.
+                self._sonar_dispatch_serial = int(newest)
+        return queued or reply == b"OK"
 
     def toggle_sonar(self) -> bool:
-        if self.pending_sonar_enabled is not None:
-            return False
+        if self._following_sonar_restore:
+            # The user is answering "disabling it again": keep the stream.
+            return self.set_sonar_enabled(True)
         return self.set_sonar_enabled(self.current_sonar_enabled is not True)
 
     def set_range(self, range_value: RangeValue) -> bool:

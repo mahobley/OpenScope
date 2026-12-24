@@ -45,6 +45,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from packet_io import CaptureError
+from session_stop import watch_stop_file
 
 from live_viewer.echogram import EchogramState
 from live_viewer.pipeline import CapturedFrame, CaptureLoop, LatestFrame
@@ -64,7 +65,7 @@ from live_viewer.outputs import (
     feet_to_meters,
     read_float32_from_prejpg,
     safe_name,
-    save_decoded_frame,
+    save_frame_file,
     intensity_histogram,
     preflight_output_paths,
     under_save_root,
@@ -81,7 +82,10 @@ from live_viewer.packet_logger import (
 )
 from live_viewer.permissions import make_user_editable
 from live_viewer.packets import SonarFrameAssembler, parse_chunk_header
-from live_viewer.recording import EchogramImageRecordingState, RecordingState
+from live_viewer.recording import (
+    EchogramImageRecordingState,
+    RecordingState,
+)
 from live_viewer.rate import RecentFrameRate
 from live_viewer.state import (
     MotionState,
@@ -139,7 +143,8 @@ def is_image_chunk(payload: bytes, stream_filter: Optional[int]) -> bool:
     return stream_filter is None or header.stream_id == stream_filter
 
 
-def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optional[tuple[int, np.ndarray, bytes]]:
+def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optional[tuple[int, np.ndarray, bytes, bytes]]:
+    """Return (frame ID, decoded image, pre-JPEG block, JPEG as received)."""
     result = assembler.add_payload(payload)
     if result is None:
         return None
@@ -150,7 +155,7 @@ def decode_packet_frame(payload: bytes, assembler: SonarFrameAssembler) -> Optio
     if img is None:
         return None
 
-    return frame_id, img, prejpg
+    return frame_id, img, prejpg, jpg
 
 
 def update_echogram_window(
@@ -468,6 +473,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--iface", required=True, help="Network interface, e.g. en0, eth0, Ethernet")
     parser.add_argument("--ready-file", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--stop-file", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--settings-file", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--gls10-ip", help="GLS 10 IP address; enables TCP sonar/range controls")
     parser.add_argument("--control-dry-run", action="store_true", help="Simulate controls and print packets without TCP sends")
@@ -480,9 +486,9 @@ def main() -> int:
     parser.add_argument("--web-port", type=int, default=8765, help="Browser viewer port; default: 8765")
     parser.add_argument("--stream", default="0x00060044", help="Stream ID hex, or 'all'")
     parser.add_argument("--save", type=Path, default=None, help="Optional folder to save display-oriented frame images")
-    parser.add_argument("--frames-dir", type=Path, default=Path("frames"), help="Folder for rotated raw PNG frames saved while raw recording is active; default: frames")
-    parser.add_argument("--no-save-frames", action="store_true", help="Disable saving decoded PNG frames alongside raw recordings")
-    parser.add_argument("--no-save-video", action="store_true", help="Record PNGs with metadata without encoding video")
+    parser.add_argument("--frames-dir", type=Path, default=Path("frames"), help="Folder for the sonar's JPEG frames saved while raw recording is active; default: frames")
+    parser.add_argument("--no-save-frames", action="store_true", help="Disable saving JPEG frames alongside raw recordings")
+    parser.add_argument("--no-save-video", action="store_true", help="Record JPEG frames with metadata without encoding video")
     parser.add_argument("--record-video", type=Path, default=Path("sonar.mp4"), help="Output path for the START REC button; default: sonar.mp4")
     parser.add_argument("--record-echogram", type=Path, default=Path("echogram.png"), help="Base PNG path for accumulated echogram columns; default: echogram.png")
     parser.add_argument("--video-fps", type=float, default=20.0, help="FPS to write into recorded video; default: 20")
@@ -492,7 +498,7 @@ def main() -> int:
     parser.add_argument("--paths-confirmed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--autosave-raw", action="store_true", help="Automatically record raw footage in rolling segments")
     parser.add_argument("--autosave-echogram", action="store_true", help="Automatically save accumulated echogram columns as rolling PNG images")
-    parser.add_argument("--autosave-minutes", type=float, default=10.0, help="Autosave segment length in minutes; default: 10")
+    parser.add_argument("--autosave-minutes", type=float, default=5.0, help="Autosave segment length in minutes; default: 5")
     parser.add_argument("--log-other-packets", action="store_true", help="Log non-image UDP packets for reverse engineering")
     parser.add_argument("--other-packets-dir", type=Path, default=Path("other_packets"), help="Folder for --log-other-packets CSV output")
     parser.add_argument("--udp-port", type=int, default=None, help="Optional UDP port filter")
@@ -614,7 +620,8 @@ def main() -> int:
         label="raw footage",
         auto_segment_seconds=autosave_seconds if args.autosave_raw else None,
         video_enabled=not args.no_save_video,
-        png_enabled=save_recorded_frames,
+        frames_enabled=save_recorded_frames,
+        frames_root=args.frames_dir,
     )
     echogram_recording = EchogramImageRecordingState(
         args.record_echogram,
@@ -672,7 +679,7 @@ def main() -> int:
             recording_requested=False,
             echogram_recording=False,
             record_video_enabled=recording.video_enabled,
-            record_png_enabled=recording.png_enabled,
+            record_frames_enabled=recording.frames_enabled,
             autosave_raw=args.autosave_raw,
             autosave_echogram=args.autosave_echogram,
             autosave_minutes=args.autosave_minutes,
@@ -703,6 +710,9 @@ def main() -> int:
             no_signal_state="waiting",
             sonar_enabled=getattr(control, "current_sonar_enabled", None),
             sonar_pending=getattr(control, "pending_sonar_enabled", None),
+            sonar_restore_waiting=getattr(
+                control, "sonar_restore_waiting", False
+            ),
             sonar_requested=getattr(control, "last_requested_sonar_enabled", None),
             sonar_transition=getattr(control, "sonar_transition_state", "unknown"),
         )
@@ -731,6 +741,7 @@ def main() -> int:
 
     last_decoded_frame = None
     web_no_signal_state = None
+    web_gls10_connected = None
     latest_tilt_raw_deg = None
     latest_roll_raw_deg = None
     # Confirmed from known 0°, ±30°, and ±90° positions: device's raw 90°
@@ -933,13 +944,13 @@ def main() -> int:
                 try:
                     if not isinstance(values, dict):
                         raise ValueError("Recording formats are required")
-                    recording.set_formats(values.get("video"), values.get("png"))
+                    recording.set_formats(values.get("video"), values.get("frames", values.get("png")))
                 except ValueError as exc:
                     web_viewer.state.update_status(notice=str(exc))
                     continue
                 web_viewer.state.update_status(
                     record_video_enabled=recording.video_enabled,
-                    record_png_enabled=recording.png_enabled,
+                    record_frames_enabled=recording.frames_enabled,
                     notice="Sonar recording formats applied",
                 )
             elif action_type == "toggle_recording":
@@ -974,7 +985,7 @@ def main() -> int:
                     report_recording_error(echogram_error)
                 web_viewer.state.update_status(
                     notice=(
-                        echogram_error or "Echogram PNG capture toggled"
+                        echogram_error or "Echogram capture toggled"
                     )
                 )
             elif action_type == "toggle_echogram_range_crop":
@@ -1108,6 +1119,7 @@ def main() -> int:
                     args.record_echogram = echogram_path
                     args.frames_dir = snapshot_path
                     recording.base_path = raw_path
+                    recording.frames_root = snapshot_path
                     recording.clip_index = 0
                 echogram_recording.base_path = echogram_path
                 echogram_recording.clip_index = 0
@@ -1206,7 +1218,7 @@ def main() -> int:
                 args.autosave_echogram = False
                 web_viewer.state.update_status(
                     record_video_enabled=recording.video_enabled,
-                    record_png_enabled=recording.png_enabled,
+                    record_frames_enabled=recording.frames_enabled,
                     recording=recording.active,
                     recording_requested=recording.requested,
                     echogram_recording=echogram_recording.active,
@@ -1301,6 +1313,9 @@ def main() -> int:
                                 control, "current_sonar_enabled", None
                             ),
                             sonar_pending=requested,
+                            sonar_restore_waiting=getattr(
+                                control, "sonar_restore_waiting", False
+                            ),
                             sonar_requested=getattr(
                                 control, "last_requested_sonar_enabled", None
                             ),
@@ -1459,7 +1474,7 @@ def main() -> int:
         bpf = f"udp port {args.udp_port}"
 
     def show_no_signal_warning_if_needed() -> None:
-        nonlocal web_no_signal_state
+        nonlocal web_no_signal_state, web_gls10_connected
         handle_web_actions()
         now = time.time()
         previous_frame_time = (
@@ -1477,6 +1492,8 @@ def main() -> int:
         if sonar_outcome is not None:
             notice = {
                 "disabled_confirmed": "Sonar disabled; image stream stopped",
+                "restoring_disabled": "GLS10 reconnected; disabling sonar again",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "enable_failed": (
                     "Warning: sonar failed to enable after repeated attempts"
                 ),
@@ -1493,6 +1510,9 @@ def main() -> int:
                         ),
                         sonar_pending=getattr(
                             control, "pending_sonar_enabled", None
+                        ),
+                        sonar_restore_waiting=getattr(
+                            control, "sonar_restore_waiting", False
                         ),
                         sonar_requested=getattr(
                             control, "last_requested_sonar_enabled", None
@@ -1521,6 +1541,14 @@ def main() -> int:
                 no_signal_state=no_signal_state,
             )
             web_no_signal_state = no_signal_state
+        if web_viewer is not None and no_signal_state == "waiting":
+            # A GLS10 left with its sonar disabled keeps that state across
+            # sessions: connected, but no images until it is enabled again.
+            probe = getattr(control, "gls10_session_ready", None)
+            connected = probe() if probe is not None else None
+            if connected != web_gls10_connected:
+                web_viewer.state.update_status(gls10_connected=connected)
+                web_gls10_connected = connected
 
         if not display_enabled:
             return
@@ -1560,6 +1588,9 @@ def main() -> int:
                     no_signal_state=no_signal_state,
                     sonar_enabled=getattr(control, "current_sonar_enabled", None),
                     sonar_pending=getattr(control, "pending_sonar_enabled", None),
+                    sonar_restore_waiting=getattr(
+                        control, "sonar_restore_waiting", False
+                    ),
                     sonar_requested=getattr(
                         control, "last_requested_sonar_enabled", None
                     ),
@@ -1642,7 +1673,7 @@ def main() -> int:
         if result is None:
             return
 
-        frame_id, img, prejpg = result
+        frame_id, img, prejpg, jpg = result
         captured_at = float(getattr(pkt, "time", time.time()))
         last_frame_time = time.time()
         raw_view_img, raw_record_frame = prepare_raw_view_and_record_frame(img)
@@ -1654,23 +1685,29 @@ def main() -> int:
             if recording_error is not None:
                 args.autosave_raw = False
                 report_recording_error(recording_error)
-            if recording.png_enabled and recording.active:
+            if recording.frames_enabled and recording.active:
                 try:
-                    save_decoded_frame(
-                        args.frames_dir, frame_id, raw_view_img, prejpg,
-                        img.shape, capture_time=captured_at,
+                    if recording.active_frames_dir is None:
+                        raise recording.frames_error or ValueError(
+                            "no frame folder was reserved for this clip")
+                    save_frame_file(
+                        recording.active_frames_dir,
+                        frame_id, jpg, prejpg, capture_time=captured_at,
                         temperature_c=latest_temperature_c,
+                        tilt_degrees=latest_tilt_raw_deg,
+                        roll_degrees=latest_roll_raw_deg,
+                        requested_range=getattr(control, "requested_range", None),
                     )
                     polar_frames_saved += 1
-                except (OSError, RuntimeError, cv2.error) as exc:
-                    recording.png_enabled = False
+                except (OSError, ValueError) as exc:
+                    recording.frames_enabled = False
                     if not recording.video_enabled:
                         recording.requested = False
                         recording.auto_segment_seconds = None
                         error = recording.finish()
                         if error:
                             report_recording_error(error)
-                    message = f"PNG and metadata recording disabled: {exc}"
+                    message = f"JPEG frame recording disabled: {exc}"
                     report_recording_error(message)
         if args.save:
             out = args.save / f"frame_{frame_id:06d}.jpg"
@@ -1683,10 +1720,12 @@ def main() -> int:
                 capture_fps=capture_fps,
                 polar_frames_saved=polar_frames_saved,
                 record_video_enabled=recording.video_enabled,
-                record_png_enabled=recording.png_enabled,
+                record_frames_enabled=recording.frames_enabled,
                 recording=recording.active,
                 recording_requested=recording.requested,
                 recording_started_at=recording.segment_started_at,
+                recording_total_started_at=recording.run_started_at,
+                recording_clip=recording.clip_index,
                 raw_autosaved_clips=recording.autosaved_clips,
                 autosave_raw=recording.auto_segment_seconds is not None,
                 streaming=True, stream_stalled=False, no_signal_state=None,
@@ -1711,12 +1750,16 @@ def main() -> int:
             notice = {
                 "stream_detected": "Sonar image stream detected",
                 "enabled_confirmed": "Sonar enabled; image stream confirmed",
+                "sonar_dispatch_failed": "Warning: sonar command could not be sent to the GLS10",
                 "disable_failed": (
                     "Warning: sonar failed to disable after repeated attempts; "
                     "the GLS10 continued sending images"
                 ),
                 "unexpected_stream": (
                     "Sonar stream resumed unexpectedly; showing live images"
+                ),
+                "restoring_disabled": (
+                    "GLS10 reconnected with sonar on; disabling it again"
                 ),
             }.get(sonar_outcome)
             if notice is not None:
@@ -1728,6 +1771,9 @@ def main() -> int:
                         ),
                         sonar_pending=getattr(
                             control, "pending_sonar_enabled", None
+                        ),
+                        sonar_restore_waiting=getattr(
+                            control, "sonar_restore_waiting", False
                         ),
                         sonar_requested=getattr(
                             control, "last_requested_sonar_enabled", None
@@ -1850,6 +1896,9 @@ def main() -> int:
                 sonar_pending=getattr(
                     control, "pending_sonar_enabled", None
                 ),
+                sonar_restore_waiting=getattr(
+                    control, "sonar_restore_waiting", False
+                ),
                 sonar_requested=getattr(
                     control, "last_requested_sonar_enabled", None
                 ),
@@ -1862,12 +1911,16 @@ def main() -> int:
                 intensity_min=intensity_min,
                 intensity_max=intensity_max,
                 record_video_enabled=recording.video_enabled,
-                record_png_enabled=recording.png_enabled,
+                record_frames_enabled=recording.frames_enabled,
                 recording=recording.active,
                 recording_requested=recording.requested,
                 echogram_recording=echogram_recording.active,
                 recording_started_at=recording.segment_started_at,
+                recording_total_started_at=recording.run_started_at,
+                recording_clip=recording.clip_index,
                 echogram_recording_started_at=echogram_recording.segment_started_at,
+                echogram_recording_total_started_at=echogram_recording.run_started_at,
+                echogram_recording_clip=echogram_recording.clip_index,
                 autosave_raw=recording.auto_segment_seconds is not None,
                 autosave_echogram=(
                     echogram_recording.auto_segment_seconds is not None
@@ -1900,6 +1953,9 @@ def main() -> int:
 
     packet_logger = OtherPacketLogger(args.other_packets_dir) if args.log_other_packets else None
     stop_requested = threading.Event()
+    if args.stop_file is not None:
+        # Windows cannot deliver SIGTERM; the session's stop file stands in.
+        watch_stop_file(args.stop_file, stop_requested)
     previous_sigterm = None
     if threading.current_thread() is threading.main_thread():
         previous_sigterm = signal.signal(signal.SIGTERM, lambda *_: stop_requested.set())

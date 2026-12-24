@@ -103,7 +103,13 @@ async function startBackend() {
   } catch (error) {
     await instance.stop();
     if (backend === instance) backend = null;
-    if (!shutdownStarted) await loadStartup({error: error.message, logPath: logPath()});
+    if (!shutdownStarted) {
+      await loadStartup({
+        error: error.message,
+        ...(error.title ? {title: error.title} : {}),
+        logPath: logPath(),
+      });
+    }
   } finally {
     backendStarting = false;
   }

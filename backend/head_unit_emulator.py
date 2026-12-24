@@ -41,11 +41,13 @@ from live_viewer.control import (
     DISABLE_SONAR_PACKET,
     ENABLE_SONAR_PACKET,
     RANGE_VALUE_BYTES,
+    SONAR_DISPATCH_TIMEOUT_SECONDS,
     build_range_packet,
 )
 from live_viewer.packets import SonarFrameAssembler, jpeg_dimensions
 from packaging_runtime import FROZEN, bundle_executable, user_data_path
 from network_recovery import create_network_recovery
+from session_stop import watch_stop_file
 
 try:
     from zeroconf import IPVersion, ServiceBrowser, ServiceInfo, ServiceListener, Zeroconf
@@ -111,6 +113,33 @@ def experiment_is(name: str) -> bool:
 
 
 @dataclass
+class SonarDispatch:
+    enabled: bool
+    deadline: float
+    dispatched: threading.Event = field(default_factory=threading.Event)
+    # Set when a newer Enable/Disable request replaces this one.
+    superseded: threading.Event = field(default_factory=threading.Event)
+    # A session restore, which no viewer request is waiting on.
+    restore: bool = False
+    dispatched_at: float | None = None
+    # The user's request this delivers. Its retries and restores share the
+    # id, so the viewer can report on that request and no other.
+    request_id: int | None = None
+    # Distinguishes this send from every other, including earlier sends of
+    # the same request; set when it is queued.
+    serial: int = 0
+    # For a retry, the serial of the send the viewer asked to have resent.
+    origin: int = 0
+
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
+
+    def stale(self) -> bool:
+        """True once this request must not be sent: expired or replaced."""
+        return self.superseded.is_set() or self.expired()
+
+
+@dataclass
 class EmulatorRuntime:
     """Mutable synchronization state owned by one emulator run."""
 
@@ -128,12 +157,37 @@ class EmulatorRuntime:
         tuple[str | int, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_state_commands: queue.Queue[
-        tuple[bool, threading.Event]
+        tuple[SonarDispatch, threading.Event]
     ] = field(default_factory=queue.Queue)
     sonar_commands: queue.Queue[
-        tuple[bool, bytes, threading.Event]
+        tuple[SonarDispatch, bytes, threading.Event]
     ] = field(default_factory=queue.Queue)
-    sonar_requests: queue.Queue[bool] = field(default_factory=queue.Queue)
+    sonar_requests: queue.Queue[SonarDispatch] = field(default_factory=queue.Queue)
+    # Newest range the viewer asked for. A power-cycled GLS10 restarts at a
+    # range it stored earlier, not necessarily the latest one, so every new
+    # TCP 50224 session is told this range again.
+    requested_range: str | int | None = None
+    # Set whenever the GLS10 sends anything on UDP 50051; cleared when an
+    # established TCP 50224 session is lost. A rebooted or reset GLS10 needs
+    # this discovery exchange before a new 50224 session works: reconnecting
+    # without it left TCP 50227 refused and no images (bench, Dec 2026).
+    gls_discovery_answered: threading.Event = field(default_factory=threading.Event)
+    # Newest explicit Enable/Disable from the viewer. The GLS10 saves its
+    # sonar state with a delay, so a power cut soon after a toggle brings it
+    # back in the old state; later sessions are told this state again.
+    requested_sonar_enabled: bool | None = None
+    # Id of the request that set requested_sonar_enabled; None with it.
+    requested_sonar_id: int | None = None
+    last_sonar_request_id: int = 0
+    last_sonar_dispatch_serial: int = 0
+    sessions_started: int = 0
+    # Set when the GLS10 is lost; the presence loop then broadcasts every
+    # second until the GLS10 answers discovery again.
+    presence_burst: threading.Event = field(default_factory=threading.Event)
+    # Newest sonar request (viewer or session restore); submitting another
+    # marks it superseded so an older restore cannot override a newer click.
+    current_sonar_request: SonarDispatch | None = None
+    sonar_request_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 HEAD_50220 = bytes.fromhex(
@@ -524,6 +578,11 @@ def get_emulator_status(
     )
 
 
+def session_field(session_base: int, offset: int) -> int:
+    """Add a session field offset without carrying into the session prefix."""
+    return (session_base & 0xFFFFFF00) | ((session_base + offset) & 0xFF)
+
+
 def build_session_range_packet(
     range_value: str | int,
     session_base: int,
@@ -532,7 +591,21 @@ def build_session_range_packet(
     relocation = (session_base - RANGE_PACKET_STATIC_BASE) & 0xFFFFFFFF
     for offset in range(12, 28, 4):
         static_word = int.from_bytes(packet[offset:offset + 4], "little")
-        if offset == 20 and range_value != "min":
+        if offset != 20:
+            # The range command ID at offset 16 (B + 0x35) is relative to the
+            # session's low byte. Keep the session prefix when adding the ID
+            # crosses 0xff. Verified on GLS10 hardware for low bytes 0xcb-0xff.
+            #
+            # TODO(hardware test): offsets 12 (B + 2) and 24 (B + 4) use the
+            # same low-byte wrap by analogy only. This differs from normal
+            # 32-bit addition only when the base's low byte is 0xfc-0xff, and
+            # no tested session has had a low byte that high. If range changes
+            # fail only in such sessions, restore normal addition for these
+            # two offsets.
+            relocated_word = session_field(
+                session_base, static_word - RANGE_PACKET_STATIC_BASE
+            )
+        elif range_value != "min":
             # Range selectors are banked 8:24 addresses. The low 24 bits
             # and bank byte relocate independently. A normal 32-bit carry or
             # borrow made the same numeric range select a different scale for
@@ -560,11 +633,16 @@ def build_session_range_packet(
 
 def build_session_sonar_state_packet(enabled: bool, session_base: int) -> bytes:
     """Build the 50224 state write paired with a 50227 sonar command."""
+    # TODO(hardware test): these words use the range command ID's low-byte
+    # wrap by analogy only. This differs from normal 32-bit addition only when
+    # the base's low byte is 0xf4-0xff, and no tested session has had a low
+    # byte that high. If enable or disable fails only in such sessions,
+    # restore normal 32-bit addition here.
     words = (
         session_base,
-        (session_base + 12) & 0xFFFFFFFF,
-        (session_base + (0 if enabled else 1)) & 0xFFFFFFFF,
-        (session_base + 1) & 0xFFFFFFFF,
+        session_field(session_base, 12),
+        session_field(session_base, 0 if enabled else 1),
+        session_field(session_base, 1),
     )
     return (
         bytes.fromhex("0409efbe1400000010000200")
@@ -984,7 +1062,37 @@ def announcement_loop(
         runtime.stop.wait(.1 if runtime.data_sink_active.is_set() else 1)
 
 
-def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
+# A rebooted GLS10 comes online about 15 s after it next sees the UDP 50030
+# head-unit presence record (bench: 8 of 8 full reboots). At the consolidated
+# 30 s interval that wait added up to 30 s to recovery, so broadcast every
+# second after losing the GLS10, as head units do at startup, until it answers.
+PRESENCE_BURST_INTERVAL_SECONDS = 1.0
+PRESENCE_BURST_LIMIT_SECONDS = 60.0
+
+
+def link_carrier(iface: str | None) -> bool | None:
+    """Ethernet carrier from Linux sysfs; None where unavailable."""
+    if not iface or platform.system() != "Linux":
+        return None
+    try:
+        return Path(f"/sys/class/net/{iface}/carrier").read_text().strip() == "1"
+    except (OSError, ValueError):
+        return None
+
+
+def presence_wait_over(
+    now: float, deadline: float, last_send: float,
+    burst_until: float, answered: bool,
+) -> bool:
+    """Whether to send the next presence record."""
+    if now < burst_until and not answered:
+        return now >= last_send + PRESENCE_BURST_INTERVAL_SECONDS
+    return now >= deadline
+
+
+def system_presence_loop(
+    runtime: EmulatorRuntime, head_mac: str, iface: str | None = None
+) -> None:
     """Send the head-unit system record observed throughout healthy sessions."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -995,6 +1103,8 @@ def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
     message = HEAD_50030
     startup_messages = 0 if experiment_is("pres-04-periodic-only") else 10
     messages_sent = 0
+    burst_until = 0.0
+    last_carrier = link_carrier(iface)
     while not runtime.stop.is_set():
         try:
             sock.sendto(message, ("224.0.0.1", 50030))
@@ -1009,7 +1119,28 @@ def system_presence_loop(runtime: EmulatorRuntime, head_mac: str) -> None:
             30.0 if experiment_is("pres-04-periodic-30s") else 11.75
         )
         startup_messages -= 1
-        runtime.stop.wait(interval)
+        last_send = time.monotonic()
+        deadline = last_send + interval
+        while not runtime.stop.is_set():
+            now = time.monotonic()
+            carrier = link_carrier(iface)
+            if carrier and last_carrier is False:
+                # Link back after a drop: a GLS10 power cut drops it at once.
+                runtime.gls_discovery_answered.clear()
+                runtime.presence_burst.set()
+            if carrier is not None:
+                last_carrier = carrier
+            if runtime.presence_burst.is_set():
+                runtime.presence_burst.clear()
+                if now >= burst_until:
+                    LOG.info("GLS10 lost; sending head-unit presence every "
+                             "second until it answers")
+                burst_until = now + PRESENCE_BURST_LIMIT_SECONDS
+                break
+            if presence_wait_over(now, deadline, last_send, burst_until,
+                                  runtime.gls_discovery_answered.is_set()):
+                break
+            runtime.stop.wait(0.25)
 
 
 def head_service_51000_loop(runtime: EmulatorRuntime) -> None:
@@ -1177,6 +1308,7 @@ def discovery_50051_loop(
         if addr[0] != GLS_IP:
             continue
         runtime.gls_seen.set()
+        runtime.gls_discovery_answered.set()
         LOG.info("UDP 50051 from GLS10: %d bytes type=%s", len(data), data[:4].hex())
         if data.startswith(bytes.fromhex("9703")) and not finalize_sent:
             sock.sendto(HEAD_DISCOVERY_FINALIZE, (GLS_IP, 50051))
@@ -1191,6 +1323,242 @@ def discovery_50051_loop(
             replies = ()
         for reply in replies:
             sock.sendto(reply, (GLS_IP, 50051))
+
+
+# The GLS10 drops a silent head unit after 5-10 s (bench: a 5 s blackout
+# survived, a 10 s one did not). Fail a control connection whose data stays
+# unacknowledged that long, so a power-cycled GLS10 is noticed promptly.
+# Without this, TCP retransmission backoff (about 25, 51, 102 s) decided when
+# the dead connection errored, and recovery took 28-112 s instead of ~25 s.
+CONTROL_DEAD_PEER_SECONDS = 10
+
+
+def bound_unacknowledged_time(sock: socket.socket) -> bool:
+    """Apply CONTROL_DEAD_PEER_SECONDS where the OS supports it (Linux)."""
+    option = getattr(socket, "TCP_USER_TIMEOUT", None)
+    if option is None or platform.system() != "Linux":
+        return False
+    sock.setsockopt(socket.IPPROTO_TCP, option,
+                    int(CONTROL_DEAD_PEER_SECONDS * 1000))
+    return True
+
+
+def ready_to_reconnect(
+    runtime: EmulatorRuntime, port: int, session_lost: bool
+) -> bool:
+    """Gate a new TCP 50224 session on a fresh UDP 50051 answer.
+
+    Discovery probes run while 50224 is down. After an established session is
+    lost, start the next one only once the GLS10 has answered a probe; waits
+    up to one second per call.
+    """
+    if not session_lost or port != 50224:
+        return True
+    return runtime.gls_discovery_answered.wait(1)
+
+
+# A restored sonar state waits for both control channels; TCP 50227 has
+# come back up to ~8 s after 50224 on the bench.
+SONAR_RESTORE_TIMEOUT_SECONDS = 60.0
+# A restore still counts as under way this long after it went out: images
+# the GLS10 sent before the command took effect are still reaching the viewer.
+SONAR_RESTORE_SETTLE_SECONDS = 5.0
+
+
+def tcp_50227_is_stale(runtime: EmulatorRuntime, generation: int) -> bool:
+    """True when a 50227 connection begun at ``generation`` predates the
+    current TCP 50224 session.
+
+    ``generation`` is ``runtime.sessions_started`` read before the 50227
+    connection was opened. Bench: a 50227 connection that outlived its 50224
+    session carried one command, then dropped, and the GLS10 left every later
+    50227 initialization unanswered; recoveries that reopened 50227 after the
+    new 50224 session all worked. A connection opened before the first
+    session (generation 0) belongs to that first session.
+    """
+    return runtime.sessions_started > max(generation, 1)
+
+
+def withdraw_stale_50227(runtime: EmulatorRuntime) -> bool:
+    """Stop sonar commands using a 50227 connection from an earlier session.
+
+    Called when a new 50224 session starts. The 50227 worker then sees
+    ``tcp_50227_is_stale`` and reconnects; this only closes the window until
+    it does. Returns whether a ready connection was withdrawn.
+    """
+    if not runtime.tcp_50227_ready.is_set():
+        return False
+    runtime.tcp_50227_ready.clear()
+    return True
+
+
+def _submit_sonar_request_locked(runtime: EmulatorRuntime, request: SonarDispatch) -> None:
+    previous = runtime.current_sonar_request
+    if previous is not None:
+        previous.superseded.set()
+    runtime.last_sonar_dispatch_serial += 1
+    request.serial = runtime.last_sonar_dispatch_serial
+    runtime.current_sonar_request = request
+    runtime.sonar_requests.put(request)
+
+
+def submit_sonar_request(runtime: EmulatorRuntime, request: SonarDispatch) -> None:
+    """Queue a sonar request, superseding every earlier one."""
+    with runtime.sonar_request_lock:
+        _submit_sonar_request_locked(runtime, request)
+
+
+class SonarRetrySuperseded(Exception):
+    """A retry asked to resend a send that a newer one has replaced."""
+
+    def __init__(self, serial: int) -> None:
+        super().__init__(serial)
+        self.serial = serial
+
+
+def request_sonar_state(
+    runtime: EmulatorRuntime, enabled: bool, deadline: float,
+    retry_of: int | None = None, observed: int | None = None,
+) -> SonarDispatch | None:
+    """Record the user's newest Enable or Disable and queue it, as one step.
+
+    The state a reconnect restores and the request that delivers it change
+    under one lock; set separately, a restore that read the old state could
+    queue after a newer click and supersede it. ``retry_of`` resends the
+    request with that id, and returns None once a newer request or a retire
+    has replaced it. It also returns None while a session restore of that
+    request has yet to go out: the restore already carries it and may wait
+    longer for the GLS10 than a retry, which would replace it and then expire.
+
+    ``observed`` is the serial of the send the viewer was watching when it
+    asked for the retry. The retry is queued only if that is still the newest
+    send; otherwise SonarRetrySuperseded names the one that is. The viewer
+    asks whether a restore is under way before it retries, but a restore can
+    go out between that answer and the retry. Accepted then, the retry would
+    replace the new session's send and be judged against the deadline of the
+    one the old session swallowed. A retry whose reply was lost left the
+    viewer naming the send before it, so that one is accepted as well.
+    """
+    with runtime.sonar_request_lock:
+        if retry_of is not None and retry_of != runtime.requested_sonar_id:
+            return None
+        if retry_of is not None or observed is not None:
+            current = runtime.current_sonar_request
+            if (current is not None and current.dispatched_at is None
+                    and _restore_under_way(current)):
+                return None
+            if observed is not None and (
+                    current is None
+                    or observed not in (current.serial, current.origin)):
+                raise SonarRetrySuperseded(0 if current is None else current.serial)
+        if retry_of is None:
+            runtime.last_sonar_request_id += 1
+            request_id = runtime.last_sonar_request_id
+        else:
+            request_id = retry_of
+        runtime.requested_sonar_enabled = enabled
+        runtime.requested_sonar_id = request_id
+        request = SonarDispatch(
+            enabled, deadline, request_id=request_id, origin=observed or 0)
+        _submit_sonar_request_locked(runtime, request)
+        return request
+
+
+def retire_sonar_request(
+    runtime: EmulatorRuntime, request_id: int,
+    observed: SonarDispatch | None = None,
+) -> bool:
+    """Stop restoring a request the viewer reports as no longer in effect.
+
+    The viewer gives up on a Disable the GLS10 ignored, or one it could not
+    send, and shows sonar enabled; replaying that Disable at the next
+    reconnect would stop a stream the viewer shows as on. Only the request
+    that set the restored state can retire it, so a late report about an
+    older request leaves a newer one alone.
+
+    ``observed`` is the dispatch the reporting viewer was watching. A restore
+    queued since then is the same request sent again for a new session; a
+    report about the dispatch before it says nothing about that one. A
+    Disable sent just before a reconnect would otherwise time out in the
+    viewer and take the waiting restore with it.
+    """
+    with runtime.sonar_request_lock:
+        if request_id != runtime.requested_sonar_id:
+            return False
+        current = runtime.current_sonar_request
+        if (current is not None and current is not observed
+                and _restore_under_way(current)):
+            return False
+        runtime.requested_sonar_enabled = None
+        runtime.requested_sonar_id = None
+        current = runtime.current_sonar_request
+        if current is not None and current.request_id == request_id:
+            current.superseded.set()
+        return True
+
+
+def queue_sonar_state_restore(runtime: EmulatorRuntime) -> bool:
+    """Re-request the user's last sonar state for a GLS10 session after the first.
+
+    A newer request still waiting to go out already carries that state, so
+    it is left to deliver it (and report its own result to the viewer).
+    """
+    with runtime.sonar_request_lock:
+        wanted = runtime.requested_sonar_enabled
+        if runtime.sessions_started < 2 or wanted is None:
+            return False
+        pending = runtime.current_sonar_request
+        if (pending is not None and pending.enabled == wanted
+                and not pending.stale() and not pending.dispatched.is_set()):
+            return False
+        _submit_sonar_request_locked(runtime, SonarDispatch(
+            wanted, time.monotonic() + SONAR_RESTORE_TIMEOUT_SECONDS,
+            restore=True, request_id=runtime.requested_sonar_id,
+        ))
+        return True
+
+
+def sonar_restore_under_way(runtime: EmulatorRuntime) -> SonarDispatch | None:
+    """The session restore still being delivered, or None.
+
+    The viewer asks when images arrive while it shows sonar disabled. Bench:
+    a GLS10 power-cycled with sonar disabled restarted streaming, about 11
+    images reached the viewer before the restored Disable went out, and the
+    viewer was left showing sonar enabled over a stopped stream.
+    """
+    with runtime.sonar_request_lock:
+        request = runtime.current_sonar_request
+    return request if request is not None and _restore_under_way(request) else None
+
+
+def _restore_under_way(request: SonarDispatch) -> bool:
+    if not request.restore or request.superseded.is_set():
+        return False
+    sent_at = request.dispatched_at
+    if sent_at is None:
+        return not request.expired()
+    return time.monotonic() - sent_at < SONAR_RESTORE_SETTLE_SECONDS
+
+
+def session_start_range(
+    runtime: EmulatorRuntime, startup_range: str | int | None
+) -> str | int | None:
+    """Return the range to send when a TCP 50224 session starts.
+
+    Folds any queued viewer request into ``runtime.requested_range`` so it is
+    sent once, with the new session base, rather than again from the queue.
+    The user's newest request wins over the configured startup range.
+    """
+    while True:
+        try:
+            range_value, _packet, sent = runtime.range_commands.get_nowait()
+        except queue.Empty:
+            break
+        runtime.requested_range = range_value
+        sent.set()
+    if runtime.requested_range is not None:
+        return runtime.requested_range
+    return startup_range
 
 
 def tcp_exchange(
@@ -1224,13 +1592,21 @@ def tcp_exchange(
         # Healthy capture: first active sink record at 78.484561 and the
         # 50227 SYN at 78.680349 (about 196 ms later).
         runtime.stop.wait(0 if experiment_is("time-03-50227-delay-zero") else .195)
+    session_lost = False
     while not runtime.stop.is_set():
         runtime.gls_seen.wait(1)
         if not runtime.gls_seen.is_set():
             continue
+        if not ready_to_reconnect(runtime, port, session_lost):
+            continue
+        if session_lost:
+            session_lost = False
+            LOG.info("GLS10 answered discovery; reconnecting TCP 50224")
+        generation = runtime.sessions_started
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3)
+            bound_unacknowledged_time(sock)
             sock.bind((HEAD_IP, 0))
             sock.connect((GLS_IP, port))
             LOG.info("Connected to GLS10 TCP %d", port)
@@ -1283,11 +1659,31 @@ def tcp_exchange(
                 session_base = int.from_bytes(received[12:16], "little")
                 LOG.info("TCP 50224 session relocation base: 0x%08x",
                          session_base)
-                if startup_range is not None:
-                    sock.sendall(build_session_range_packet(
-                        startup_range, session_base))
-                    LOG.info("Requested startup GLS10 range: %s ft",
-                             startup_range)
+                runtime.sessions_started += 1
+                if runtime.sessions_started > 1 and withdraw_stale_50227(runtime):
+                    LOG.info("New TCP 50224 session; reopening TCP 50227")
+                if queue_sonar_state_restore(runtime):
+                    LOG.info("Restoring requested GLS10 sonar state for the "
+                             "new session: %s", "enabled"
+                             if runtime.requested_sonar_enabled else "disabled")
+                restore_range = session_start_range(runtime, startup_range)
+                if restore_range is not None:
+                    range_packet = build_session_range_packet(
+                        restore_range, session_base)
+                    sock.sendall(range_packet)
+                    if runtime.requested_range is None:
+                        LOG.info("Requested startup GLS10 range: %s ft",
+                                 restore_range)
+                    else:
+                        LOG.info("Restoring requested GLS10 range for the "
+                                 "new session: %s ft", restore_range)
+                    LOG.info(
+                        "Set GLS10 range to %s ft using base=0x%08x "
+                        "packet=%s",
+                        restore_range,
+                        session_base,
+                        range_packet.hex(),
+                    )
                 # Once initialization completes, the healthy head immediately
                 # transitions from the pre-response 0x26 state to 0x2a and
                 # maintains that active state once per second.
@@ -1329,12 +1725,15 @@ def tcp_exchange(
                             range_packet.hex(),
                         )
                     try:
-                        sonar_enabled, sent = (
+                        request, sent = (
                             runtime.sonar_state_commands.get_nowait()
                         )
                     except queue.Empty:
                         pass
                     else:
+                        if request.stale():
+                            continue
+                        sonar_enabled = request.enabled
                         sock.sendall(build_session_sonar_state_packet(
                             sonar_enabled, session_base))
                         if sonar_enabled:
@@ -1376,22 +1775,33 @@ def tcp_exchange(
                             pending_sonar_state_ack.set()
                             pending_sonar_state_ack = None
             elif port == 50227:
+                def drop_if_stale() -> None:
+                    if tcp_50227_is_stale(runtime, generation):
+                        sock.close()
+                        raise ConnectionError(
+                            "TCP 50227 belongs to an earlier 50224 session")
+                drop_if_stale()
                 runtime.tcp_50227_ready.set()
                 LOG.info("Started TCP 50227 identity heartbeat")
                 last_heartbeat = time.monotonic()
                 while not runtime.stop.wait(.01):
+                    # Checked before every command: a new 50224 session can
+                    # start between the check above and ready being set.
+                    drop_if_stale()
                     try:
-                        enabled, packet, sent = (
+                        request, packet, sent = (
                             runtime.sonar_commands.get_nowait()
                         )
                     except queue.Empty:
                         pass
                     else:
+                        if request.stale():
+                            continue
                         sock.sendall(packet)
                         sent.set()
                         LOG.info(
                             "%s GLS10 sonar transmission",
-                            "Enabled" if enabled else "Disabled",
+                            "Enabled" if request.enabled else "Disabled",
                         )
                     now = time.monotonic()
                     if (
@@ -1430,8 +1840,17 @@ def tcp_exchange(
             return
         except OSError as exc:
             if port == 50224:
+                if runtime.tcp_50224_ready.is_set():
+                    session_lost = True
+                    runtime.gls_discovery_answered.clear()
+                    runtime.presence_burst.set()
                 runtime.tcp_50224_ready.clear()
             elif port == 50227:
+                if runtime.tcp_50227_ready.is_set():
+                    # Bench: this connection ends about 30 s after it opens,
+                    # throughout long sessions. Record which side ends it.
+                    LOG.info("TCP 50227 connection ended (%s: %s); reopening",
+                             type(exc).__name__, exc)
                 runtime.tcp_50227_ready.clear()
             LOG.debug("TCP %d not ready: %s", port, exc)
             runtime.stop.wait(2)
@@ -1441,43 +1860,40 @@ def sonar_command_coordinator(runtime: EmulatorRuntime) -> None:
     """Deliver accepted sonar requests once both control sessions are ready."""
     while not runtime.stop.is_set():
         try:
-            enabled = runtime.sonar_requests.get(timeout=1)
+            request = runtime.sonar_requests.get(timeout=1)
         except queue.Empty:
             continue
-        while not runtime.stop.is_set():
-            if (runtime.tcp_50224_ready.wait(.25) and
-                    runtime.tcp_50227_ready.is_set()):
+        while not runtime.stop.is_set() and not request.stale():
+            if runtime.tcp_50224_ready.is_set() and runtime.tcp_50227_ready.is_set():
                 break
+            runtime.stop.wait(.05)
         if runtime.stop.is_set():
             return
+        if request.stale():
+            continue
 
-        packet = ENABLE_SONAR_PACKET if enabled else DISABLE_SONAR_PACKET
-        def send_state() -> bool:
-            sent = threading.Event()
-            runtime.sonar_state_commands.put((enabled, sent))
-            while not runtime.stop.is_set() and not sent.wait(.25):
-                pass
-            return not runtime.stop.is_set()
+        packet = ENABLE_SONAR_PACKET if request.enabled else DISABLE_SONAR_PACKET
 
-        def send_command() -> bool:
+        def send_and_wait(commands, *args) -> bool:
             sent = threading.Event()
-            runtime.sonar_commands.put((enabled, packet, sent))
-            while not runtime.stop.is_set() and not sent.wait(.25):
-                pass
-            return not runtime.stop.is_set()
+            commands.put((request, *args, sent))
+            while not runtime.stop.is_set() and not request.stale():
+                if sent.wait(.05):
+                    return True
+            return sent.is_set()
 
         if experiment_is("ctrl-03-command-first"):
-            if not send_command():
-                return
-            if not send_state():
-                return
+            delivered = (send_and_wait(runtime.sonar_commands, packet)
+                         and send_and_wait(runtime.sonar_state_commands))
         else:
-            if not send_state():
-                return
+            if not send_and_wait(runtime.sonar_state_commands):
+                continue
             if experiment_is("ctrl-03-state-delay-500ms"):
                 runtime.stop.wait(.5)
-            if not send_command():
-                return
+            delivered = send_and_wait(runtime.sonar_commands, packet)
+        if delivered:
+            request.dispatched_at = time.monotonic()
+            request.dispatched.set()
 
 
 def viewer_control_loop(
@@ -1486,6 +1902,8 @@ def viewer_control_loop(
 ) -> None:
     """Accept validated range and sonar commands from the local viewer."""
     sock.settimeout(1)
+    last_sonar_request = None
+    last_sonar_address = None
     while not runtime.stop.is_set():
         try:
             command, address = sock.recvfrom(64)
@@ -1499,7 +1917,9 @@ def viewer_control_loop(
                     raise ValueError
                 # Retain the newest requested target across a GLS10 power
                 # cycle. The TCP 50224 worker consumes it only after its new
-                # session has supplied a fresh relocation base.
+                # session has supplied a fresh relocation base, and resends
+                # requested_range at the start of every later session.
+                runtime.requested_range = range_value
                 while True:
                     try:
                         runtime.range_commands.get_nowait()
@@ -1511,19 +1931,87 @@ def viewer_control_loop(
                 ))
                 sock.sendto(b"QUEUED", address)
                 continue
+            elif operation == "session" and raw_value == "status":
+                # Lets the viewer tell "GLS10 connected but not transmitting"
+                # apart from "no GLS10 at all" when no images arrive.
+                ready = get_emulator_status(runtime).control_ready
+                sock.sendto(b"READY" if ready else b"NOT_READY", address)
+                continue
             elif operation == "sonar":
+                if raw_value == "status":
+                    if last_sonar_request is None or address != last_sonar_address:
+                        reply = b"ERROR"
+                    elif last_sonar_request.dispatched.is_set():
+                        reply = b"SENT"
+                    else:
+                        reply = b"EXPIRED" if last_sonar_request.stale() else b"QUEUED"
+                    sock.sendto(reply, address)
+                    continue
+                now = time.monotonic()
+                if raw_value == "follow-restore":
+                    # The viewer watches the restore itself from here on:
+                    # "sonar:status" now reports on it, with its own deadline.
+                    restore = sonar_restore_under_way(runtime)
+                    if restore is None:
+                        sock.sendto(b"NONE", address)
+                        continue
+                    # Asking again gives the same answer, so a viewer that
+                    # lost this reply can repeat the question. The serial
+                    # tells it which restore it has already followed.
+                    last_sonar_request = restore
+                    last_sonar_address = address
+                    sent_at = restore.dispatched_at
+                    sock.sendto(":".join((
+                        "ENABLE" if restore.enabled else "DISABLE",
+                        str(restore.serial),
+                        "-" if restore.request_id is None else str(restore.request_id),
+                        f"QUEUED:{max(restore.deadline - now, 0.0):.3f}"
+                        if sent_at is None else f"SENT:{max(now - sent_at, 0.0):.3f}",
+                    )).encode("ascii"), address)
+                    continue
+                if raw_value.startswith("retire:"):
+                    retired = retire_sonar_request(
+                        runtime, int(raw_value[7:]),
+                        last_sonar_request if address == last_sonar_address else None,
+                    )
+                    sock.sendto(b"OK" if retired else b"STALE", address)
+                    continue
+                deadline = now + SONAR_DISPATCH_TIMEOUT_SECONDS
+                retry_of = observed = None
+                if raw_value.startswith("retry-"):
+                    # retry-<enable|disable>:<deadline>[:<id or ->[:<serial>]]
+                    raw_value, *fields = raw_value[6:].split(":")
+                    deadline = float(fields[0])
+                    if len(fields) > 1 and fields[1] != "-":
+                        retry_of = int(fields[1])
+                    if len(fields) > 2:
+                        observed = int(fields[2])
+                    if not now < deadline <= now + SONAR_DISPATCH_TIMEOUT_SECONDS:
+                        sock.sendto(b"EXPIRED", address)
+                        continue
                 enabled = {"enable": True, "disable": False}[raw_value]
                 # Keep the captured 50224-state then 50227-command ordering,
                 # but let a control click survive session startup/reconnect.
-                runtime.sonar_requests.put(enabled)
-                sock.sendto(b"OK", address)
+                try:
+                    request = request_sonar_state(
+                        runtime, enabled, deadline, retry_of, observed)
+                except SonarRetrySuperseded as newer:
+                    sock.sendto(f"SUPERSEDED:{newer.serial}".encode("ascii"), address)
+                    continue
+                if request is None:
+                    sock.sendto(b"EXPIRED", address)
+                    continue
+                last_sonar_request = request
+                last_sonar_address = address
+                sock.sendto(
+                    f"QUEUED:{request.request_id}:{request.serial}".encode("ascii"),
+                    address,
+                )
                 continue
             else:
                 raise ValueError
         except (KeyError, UnicodeDecodeError, ValueError):
             sock.sendto(b"ERROR", address)
-        else:
-            sock.sendto(b"OK" if sent.wait(.5) else b"NOT_READY", address)
     sock.close()
 
 
@@ -1903,9 +2391,14 @@ def run_engine(runtime: EmulatorRuntime) -> int:
     parser.add_argument(
         "--emulator-control-port", type=int, default=0,
         help=argparse.SUPPRESS)
+    parser.add_argument("--stop-file", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: runtime.stop.set())
+    runtime.stop_file = args.stop_file
+    if args.stop_file is not None:
+        # The controller's stop request where it cannot signal this process.
+        watch_stop_file(args.stop_file, runtime.stop)
     global NETWORK_RECOVERY
     if platform.system() in {"Darwin", "Linux"}:
         NETWORK_RECOVERY = create_network_recovery(args.network_state)
@@ -2175,6 +2668,8 @@ def run_engine(runtime: EmulatorRuntime) -> int:
             "--ready-file", str(viewer_ready_file),
             "--emulator-control-port", str(viewer_control_port),
         ])
+        if args.stop_file is not None:
+            viewer_command.extend(("--stop-file", str(args.stop_file)))
         if config.startup_range is not None:
             viewer_command.extend(("--initial-range", str(config.startup_range)))
         if args.web_viewer:
@@ -2215,7 +2710,7 @@ def run_engine(runtime: EmulatorRuntime) -> int:
                              not portable_mode, not portable_mode,
                          ), daemon=True),
         threading.Thread(target=system_presence_loop,
-                         args=(runtime, head_mac), daemon=True),
+                         args=(runtime, head_mac, config.interface), daemon=True),
         threading.Thread(target=head_service_51000_loop,
                          args=(runtime,), daemon=True)
         if not portable_mode else None,
@@ -2269,16 +2764,32 @@ def run_engine(runtime: EmulatorRuntime) -> int:
     LOG.info("Stopping")
     if passive_mac_experiment and threads[0] is not None:
         threads[0].join(timeout=6)
-    if viewer_process is not None and viewer_process.poll() is None:
-        viewer_process.terminate()
-        try:
-            viewer_process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            viewer_process.kill()
-            viewer_process.wait()
+    if viewer_process is not None:
+        stop_viewer(viewer_process, args.stop_file)
     if viewer_ready_file is not None:
         viewer_ready_file.unlink(missing_ok=True)
     return 0
+
+
+def stop_viewer(viewer: subprocess.Popen, stop_file: Path | None) -> None:
+    """Close the viewer, letting it finalize its recordings first."""
+    if viewer.poll() is not None:
+        return
+    if stop_file is not None:
+        # terminate() ends a Windows process at once, in the middle of a
+        # recording. A viewer given this file finalizes its outputs and exits.
+        try:
+            stop_file.touch()
+            viewer.wait(timeout=10)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    viewer.terminate()
+    try:
+        viewer.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        viewer.kill()
+        viewer.wait()
 
 
 def main() -> int:
@@ -2293,13 +2804,8 @@ def main() -> int:
     finally:
         runtime.stop.set()
         viewer = getattr(runtime, "viewer_process", None)
-        if viewer is not None and viewer.poll() is None:
-            viewer.terminate()
-            try:
-                viewer.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                viewer.kill()
-                viewer.wait()
+        if viewer is not None:
+            stop_viewer(viewer, getattr(runtime, "stop_file", None))
         if NETWORK_RECOVERY is not None:
             try:
                 NETWORK_RECOVERY.restore()

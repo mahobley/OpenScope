@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 import threading
 from functools import wraps
@@ -44,6 +45,88 @@ def video_clip_path(base_path: Path, clip_index: int) -> Path:
     return base_path.with_name(f"{base_path.stem}_{clip_index:03d}{suffix}")
 
 
+def inprogress_video_path(video_path: Path) -> Path:
+    """Where a clip's video is written until it is finalized."""
+    return video_path.with_name(f"{video_path.stem}.inprogress{video_path.suffix}")
+
+
+def reserve_clip(
+    video_path: Path, frames_root: Optional[Path],
+    write_video: bool, write_frames: bool,
+) -> Tuple[Path, Optional[Path]]:
+    """Claim one unused name for a clip's video and its JPEG frame folder.
+
+    Returns the video path and, when the clip writes frames, a newly created
+    folder of the same name inside ``frames_root``. Each clip gets its own
+    folder so that a long autosave session does not pile every frame into one
+    directory; file creation slows sharply in very large folders on exFAT/FAT
+    drives.
+
+    The name is free for both outputs, whichever of them this clip writes, so
+    a frame folder always belongs to the video of the same name. Chosen
+    separately, a JPEG-only clip took ``sonar/`` and the next clip then wrote
+    ``sonar.mp4`` beside frames in ``sonar_002/``. The clip counter restarts
+    whenever output paths are applied or the viewer restarts, so the wanted
+    name can already be taken.
+
+    The claim is made before anything is written. A clip that writes video
+    creates its in-progress video file, and one that writes frames creates
+    its folder; both creations fail if the name is already claimed. A video
+    only reaches its final name when the clip ends, so without the
+    in-progress claim two recorders running at once both chose ``sonar.mp4``
+    and the second was finalized as ``sonar_002.mp4`` with its frames in
+    ``sonar/``.
+    """
+    if write_video:
+        # The claim below is a file in the video's folder, which may not exist
+        # yet: a first recording to a new location creates it.
+        video_path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, 10000):
+        candidate = video_path if attempt == 1 else video_path.with_name(
+            f"{video_path.stem}_{attempt:03d}{video_path.suffix}")
+        writer_path = inprogress_video_path(candidate)
+        frames_dir = None if frames_root is None else frames_root / candidate.stem
+        claims_folder = write_frames and frames_dir is not None
+
+        def claimed_by_another_recorder() -> bool:
+            # The outputs this clip does not write, and so cannot claim.
+            return ((not write_video and writer_path.exists())
+                    or (frames_dir is not None and not claims_folder
+                        and frames_dir.exists()))
+
+        if candidate.exists() or claimed_by_another_recorder():
+            continue
+        if write_video:
+            try:
+                os.close(os.open(writer_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+            except FileExistsError:
+                continue
+        try:
+            if claims_folder:
+                frames_root.mkdir(parents=True, exist_ok=True)
+                make_user_editable(frames_root)
+                frames_dir.mkdir()
+        except OSError as exc:
+            if write_video:
+                writer_path.unlink(missing_ok=True)
+            if isinstance(exc, FileExistsError) and frames_root.is_dir():
+                continue
+            raise
+        # A recorder writing only the other output may have claimed the name
+        # between the check above and this clip's own claim. Each looks again
+        # after claiming, so at most one of the two keeps the name.
+        if candidate.exists() or claimed_by_another_recorder():
+            if write_video:
+                writer_path.unlink(missing_ok=True)
+            if claims_folder:
+                frames_dir.rmdir()
+            continue
+        if claims_folder:
+            make_user_editable(frames_dir)
+        return candidate, frames_dir if claims_folder else None
+    raise FileExistsError(f"could not find an unused clip name for {video_path}")
+
+
 def echogram_image_path(base_path: Path, image_index: int) -> Path:
     """Return a PNG path for one accumulated echogram image."""
     png_path = base_path.with_suffix(".png")
@@ -74,11 +157,21 @@ class RecordingState:
     segment_started_at: Optional[float] = None
     next_video_frame_at: Optional[float] = None
     clip_index: int = 0
+    # Start of the first clip of the current unbroken recording. A rollover
+    # keeps it, so it times the whole recording rather than one clip.
+    run_started_at: Optional[float] = None
     autosaved_clips: int = 0
     requested: bool = False
     video_enabled: bool = True
-    png_enabled: bool = True
+    frames_enabled: bool = True
     active: bool = False
+    # Folder that holds one JPEG frame folder per clip.
+    frames_root: Optional[Path] = None
+    # JPEG frame folder of the active clip, created when the clip starts and
+    # kept until it stops or rolls over, even if frames_root changes meanwhile.
+    active_frames_dir: Optional[Path] = None
+    # Why the active clip has no frame folder although frames are enabled.
+    frames_error: Optional[OSError] = None
     lock: object = field(default_factory=threading.RLock, init=False, repr=False)
 
     @recording_locked
@@ -112,36 +205,61 @@ class RecordingState:
         now = time.time()
         auto_active = self.auto_segment_seconds is not None and self.auto_segment_seconds > 0
 
+        rolled_over = False
         if auto_active and self.active and self.segment_started_at is not None:
             if now - self.segment_started_at >= self.auto_segment_seconds:
                 self.stop()
                 self.autosaved_clips += 1
+                rolled_over = True
 
         if (self.requested or auto_active) and not self.active:
-            self.start(frame_size, now)
+            self.start(frame_size, now, continues_run=rolled_over)
         elif not self.requested and not auto_active and self.active:
             self.stop()
 
     @recording_locked
-    def start(self, frame_size: Tuple[int, int], started_at: Optional[float] = None) -> None:
-        if not self.video_enabled and not self.png_enabled:
-            raise ValueError("Select video, PNGs with metadata, or both")
+    def start(self, frame_size: Tuple[int, int], started_at: Optional[float] = None,
+              continues_run: bool = False) -> None:
+        if not self.video_enabled and not self.frames_enabled:
+            raise ValueError("Select video, JPEG frames with metadata, or both")
         self.clip_index += 1
-        self.active_path = unique_file(video_clip_path(self.base_path, self.clip_index))
+        wanted = video_clip_path(self.base_path, self.clip_index)
+        self.frames_error = None
+        try:
+            self.active_path, self.active_frames_dir = reserve_clip(
+                wanted, self.frames_root, self.video_enabled, self.frames_enabled)
+        except OSError as exc:
+            if not (self.video_enabled and self.frames_enabled):
+                raise
+            # The frame folder could not be made. That must not cost the
+            # video: record it alone and let the caller report the frames.
+            self.active_path, self.active_frames_dir = reserve_clip(
+                wanted, None, True, False)
+            self.frames_error = exc
         self.frame_size = frame_size
         self.segment_started_at = time.time() if started_at is None else started_at
+        if not continues_run or self.run_started_at is None:
+            self.run_started_at = self.segment_started_at
         self.next_video_frame_at = self.segment_started_at
         if self.video_enabled:
-            self.writer_path = unique_file(self.active_path.with_name(
-                f"{self.active_path.stem}.inprogress{self.active_path.suffix}"
-            ))
-            self.writer = make_video_writer(self.writer_path, self.fps, frame_size)
+            # reserve_clip created this file to claim the clip's name.
+            self.writer_path = inprogress_video_path(self.active_path)
+            try:
+                self.writer = make_video_writer(self.writer_path, self.fps, frame_size)
+            except BaseException:
+                self.writer_path.unlink(missing_ok=True)
+                if self.active_frames_dir is not None:
+                    try:
+                        self.active_frames_dir.rmdir()
+                    except OSError:
+                        pass
+                raise
             make_user_editable(self.active_path.parent)
             make_user_editable(self.writer_path)
         self.active = True
         print(
             f"Recording {self.label} to {self.active_path}"
-            if self.video_enabled else f"Recording {self.label} as PNGs with metadata"
+            if self.video_enabled else f"Recording {self.label} as JPEG frames with metadata"
         )
 
     @recording_locked
@@ -210,15 +328,15 @@ class RecordingState:
             if self.active_path is not None:
                 make_user_editable(self.active_path)
         self.writer_path = None
-        print(f"Video saved: {self.active_path}" if video_was_active else "PNG recording finished")
+        print(f"Video saved: {self.active_path}" if video_was_active else "JPEG frame recording finished")
 
     @recording_locked
-    def set_formats(self, video: bool, png: bool) -> None:
-        if type(video) is not bool or type(png) is not bool or not (video or png):
-            raise ValueError("Select video, PNGs with metadata, or both")
+    def set_formats(self, video: bool, frames: bool) -> None:
+        if type(video) is not bool or type(frames) is not bool or not (video or frames):
+            raise ValueError("Select video, JPEG frames with metadata, or both")
         if self.active or self.requested or self.auto_segment_seconds is not None:
             raise ValueError("Stop sonar recording and autosave before changing formats")
-        self.video_enabled, self.png_enabled = video, png
+        self.video_enabled, self.frames_enabled = video, frames
 
 
 @dataclass
@@ -231,6 +349,9 @@ class EchogramImageRecordingState:
     active_path: Optional[Path] = None
     segment_started_at: Optional[float] = None
     clip_index: int = 0
+    # Start of the first clip of the current unbroken recording. A rollover
+    # keeps it, so it times the whole recording rather than one clip.
+    run_started_at: Optional[float] = None
     autosaved_clips: int = 0
     requested: bool = False
     active: bool = False
@@ -265,6 +386,7 @@ class EchogramImageRecordingState:
             self.auto_segment_seconds is not None
             and self.auto_segment_seconds > 0
         )
+        rolled_over = False
         if (
             auto_active
             and self.active
@@ -277,18 +399,22 @@ class EchogramImageRecordingState:
                 self.auto_segment_seconds = None
                 return error
             self.autosaved_clips += 1
+            rolled_over = True
         if (self.requested or auto_active) and not self.active:
-            self.start(now)
+            self.start(now, continues_run=rolled_over)
         elif not self.requested and not auto_active and self.active:
             return self.stop()
         return None
 
-    def start(self, started_at: Optional[float] = None) -> None:
+    def start(self, started_at: Optional[float] = None,
+              continues_run: bool = False) -> None:
         self.clip_index += 1
         self.active_path = unique_file(echogram_image_path(self.base_path, self.clip_index))
         self.segment_started_at = (
             time.time() if started_at is None else started_at
         )
+        if not continues_run or self.run_started_at is None:
+            self.run_started_at = self.segment_started_at
         self.columns = []
         self.buffered_bytes = 0
         self.active = True
@@ -318,7 +444,7 @@ class EchogramImageRecordingState:
                         self.auto_segment_seconds = None
                         return error
                     self.autosaved_clips += 1
-                    self.start()
+                    self.start(continues_run=True)
                 self.columns.append(column.copy())
                 self.buffered_bytes += column.nbytes
         except (OSError, RuntimeError, ValueError, cv2.error) as exc:

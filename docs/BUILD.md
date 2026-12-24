@@ -163,7 +163,7 @@ npx electron-builder --linux deb --x64 \
 
 The command freezes the native Python backend and bundles it into a `.deb` under
 `dist/`, named `OpenScope_<version>_amd64.deb` (for example,
-`OpenScope_0.1.0_amd64.deb`). Its Debian package name is `openscope`.
+`OpenScope_0.2.0_amd64.deb`). Its Debian package name is `openscope`.
 The metadata overrides supply the maintainer and project URL
 required by the Debian packaging target, including when building a source archive
 without Git metadata. If the backend was already built on this machine, you can

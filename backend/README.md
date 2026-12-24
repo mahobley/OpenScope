@@ -40,24 +40,25 @@ sudo "$CONDA_PREFIX/bin/python" browser_controller.py
 Open `http://127.0.0.1:8765`.
 
 Packet capture and polar recording run independently of screen rendering. In
-**Recording & outputs**, choose **Video only**, **PNGs with metadata only**, or
-**Video + PNGs with metadata** before recording. This choice applies to manual
+**Recording & outputs**, choose **Video only**, **JPEG frames with metadata only**, or
+**Video + JPEG frames with metadata** before recording. This choice applies to manual
 sonar recording and autosave. Stop sonar recording and autosave before changing
 formats. The default saves both. The standalone viewer also accepts
-`--no-save-frames` for video only or `--no-save-video` for PNGs with metadata only.
-When PNG recording is selected, decoded polar PNGs and their metadata are saved
-for every complete frame while sonar recording is active. The frames folder is
-created when the first PNG or snapshot is saved, rather than at session startup
-or when output paths are applied. These PNGs preserve
-the original intensities and packet capture timestamps; display gain, intensity
+`--no-save-frames` for video only or `--no-save-video` for JPEG frames with metadata only.
+When JPEG frame recording is selected, one `frame_NNNNNN.jpg` is saved for every
+complete frame while sonar recording is active; see
+[Recorded frame files](#recorded-frame-files). The frames folder is
+created when the first frame or snapshot is saved, rather than at session startup
+or when output paths are applied. These files preserve
+the sonar's own image data and packet capture timestamps; display gain, intensity
 filtering, motion effects and Cartesian conversion do not change the archive.
 The display uses the newest saved/captured frame and skips older display updates
 when rendering falls behind, without building an image backlog.
 
 The GUI shows capture FPS and render FPS separately. Render FPS measures images
 produced by Python; the browser may display fewer. MP4 recordings retain their
-configured constant playback FPS, while the PNG archive retains each decoded
-frame. The scrolling echogram and its PNG capture follow the display loop.
+configured constant playback FPS, while the JPEG frame archive retains each
+received frame. The scrolling echogram and its PNG capture follow the display loop.
 Disk throughput and packet decoding can still limit capture/save frequency.
 
 Incomplete packet frames expire after five seconds and are bounded to 64 frames
@@ -70,8 +71,8 @@ space falls below 256 MiB. It also checks that the original output volume is
 still present. Recording failures remain in a visible banner until dismissed;
 capture and viewing continue. Free space is displayed while recording.
 Reconnect a removed volume and explicitly restart recording after fixing the
-problem. PNG captures with repeated device frame IDs receive unique names.
-Metadata is staged first and the completed PNG is published last. Snapshots
+problem. Frame files with repeated device frame IDs receive unique names.
+Each frame file is written under a temporary name and published when complete. Snapshots
 and echogram PNGs are also encoded to temporary files before publication.
 Videos retain an `.inprogress` filename until the writer finishes and the file
 is renamed. A forced kill may leave an unfinished video or hidden staging files;
@@ -125,6 +126,86 @@ The emulator uses the qualified minimized protocol behavior by default. The
 browser binds to localhost only; do not expose it through a proxy or tunnel
 without adding authentication.
 
+## Recorded frame files
+
+Each recorded frame is one `frame_NNNNNN.jpg` in its clip's own folder inside
+the frames folder. The clip folder is named like the clip's video, for example
+`frames_…/sonar_…_002/`, and is always a new folder: recording again with the
+same output paths adds folders and never writes into an earlier clip's. A clip
+takes a name that is unused for both its video and its folder, so a folder
+always belongs to the video of the same name, including after clips recorded
+as video only or JPEG frames only.
+Snapshots are saved in the frames folder itself.
+It is the JPEG exactly as the GLS10 sent it, with OpenScope's metadata added in
+a JPEG application segment (APP10, identifier `OpenScope`) and repeated after
+the end of the image. Image viewers and libraries ignore both additions.
+
+The image is the polar raster as sent: 511 rows of beam angle by 512 columns of
+range. It is not rotated; OpenScope 0.1.0 saved the same raster as a PNG turned
+90 degrees counter-clockwise.
+
+The metadata holds the frame ID, capture time, temperature, tilt, roll, the
+requested range and the sonar's complete pre-JPEG block, which contains the
+range scale and the beam-angle table. Checksums cover the metadata and the
+image. [frame_file.py](live_viewer/frame_file.py) documents the layout and
+reads the files:
+
+```python
+from pathlib import Path
+from live_viewer.frame_file import read_frame_file
+
+frame = read_frame_file(Path("frame_000123.jpg").read_bytes())
+frame.capture_time, frame.temperature_c, frame.prejpg
+frame.jpeg          # the sonar's JPEG, byte for byte
+frame.image_intact  # False if the image no longer matches its checksum
+```
+
+## Offline conversion
+
+Run these commands from `backend/` with the Python requirements installed.
+The converter needs NumPy, Pillow, OpenCV and the adjacent `frame_file.py`.
+It works without the desktop app, a running viewer or a connected sonar.
+
+```bash
+python live_viewer/warp_polar_to_xy.py frame_000123.jpg --out fan.png
+python live_viewer/warp_polar_to_xy.py recordings --out fans --make-contact-sheet
+python live_viewer/warp_polar_to_xy.py recordings --metadata-dir sidecars --out fans
+python live_viewer/warp_polar_to_xy.py old_raw_rotated.png --metadata old_warp_metadata.txt --out old.png
+python live_viewer/warp_polar_to_xy.py raw.jpg --theta-csv angles.csv --out raw.png
+python live_viewer/warp_polar_to_xy.py raw.jpg --pre raw.prejpg.bin --out raw.png
+```
+
+| Input | Automatic metadata lookup |
+| --- | --- |
+| OpenScope JPEG | Embedded angle table and checksums |
+| Extracted JPEG | Matching `.prejpg.bin`, `_warp_metadata.txt` or `_theta.csv` |
+| 0.1.0 `frame_000123_raw_rotated.png` | `frame_000123_warp_metadata.txt`, `frame_000123_theta.csv` or `frame_000123.prejpg.bin` |
+
+Directory mode reads JPEGs and `*_raw_rotated.png` files in one folder.
+Use `--metadata-dir` for sidecars stored elsewhere. An explicit file
+(`--metadata`, `--theta-csv` or `--pre`) supplies angles for every selected
+image. Only share a file across frames with the same beam geometry.
+The 0.1.0 summary supplies dimensions, estimated range in meters when known,
+and the name of its sibling CSV. The CSV must contain one `theta_degrees`
+value per beam. The summary alone cannot reconstruct the angles.
+The command uses source bins by default to reproduce the historical raster.
+Use `--max-range` for an explicit distance and `--input-rotated-ccw` for
+a JPEG already rotated like a legacy PNG. Python callers can read the
+estimated range in meters from the summary alongside the angles and pixels.
+
+```python
+from pathlib import Path
+from live_viewer.warp_polar_to_xy import load_polar_frame
+
+pixels, radians, meters = load_polar_frame(Path("old_raw_rotated.png"), Path("sidecars"))
+```
+
+`meters` is `None` when no summary estimate is available.
+
+The converter checks embedded image integrity even with external angles.
+It reports missing or invalid metadata, continues with other frames, and
+returns a nonzero exit code if any input failed or no images were written.
+
 ## Layout
 
 - `head_unit_emulator.py` — protocol implementation.
@@ -133,5 +214,4 @@ without adding authentication.
 - `tests/` — release-focused automated tests.
 
 See [terminal setup](../docs/RUN_FROM_SOURCE.md), [build instructions](../docs/BUILD.md),
-and [known issues](../docs/KNOWN_ISSUES.md). Only Apple Silicon MacBooks and Linux
-have been tested; sonar disable can fail and range control can require a restart.
+and [known issues](../docs/KNOWN_ISSUES.md). See the [validation record](../docs/VALIDATION.md) for platform coverage.

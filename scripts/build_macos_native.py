@@ -121,13 +121,17 @@ class Builder:
 
     def ffmpeg(self):
         source = self.work / "ffmpeg-8.1.3"
+        # relocate_prefix rewrites each @rpath dependency to an absolute path,
+        # which needs spare room in the Mach-O header. CMake reserves it for
+        # the image libraries; FFmpeg's configure does not.
         self.run([source / "configure", f"--prefix={self.prefix}", "--enable-shared",
                   "--disable-static", "--disable-autodetect", "--disable-gpl", "--disable-nonfree",
                   "--disable-network", "--disable-programs", "--disable-doc", "--disable-debug",
                   "--disable-avdevice", "--disable-avfilter", "--enable-pthreads",
                   "--enable-videotoolbox", "--enable-audiotoolbox", "--enable-zlib",
                   f"--extra-cflags=-I{self.prefix}/include -mmacosx-version-min=13.0",
-                  f"--extra-ldflags=-L{self.prefix}/lib -mmacosx-version-min=13.0",
+                  f"--extra-ldflags=-L{self.prefix}/lib -mmacosx-version-min=13.0"
+                  " -Wl,-headerpad_max_install_names",
                   "--install-name-dir=@rpath"], source, "ffmpeg-configure")
         self.run(["/usr/bin/make", "-j" + self.jobs], source, "ffmpeg-build")
         self.run(["/usr/bin/make", "install"], source, "ffmpeg-install")

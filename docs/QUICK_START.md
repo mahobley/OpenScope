@@ -47,7 +47,7 @@ installer. Install Npcap separately with WinPcap API compatibility enabled, then
 install and launch OpenScope. Approve the Windows administrator prompt so the
 app can configure the sonar adapter and capture/send network packets.
 
-On Debian/Ubuntu, install the DEB with `sudo apt install ./OpenScope_0.1.0_amd64.deb`,
+On Debian/Ubuntu, install the DEB with `sudo apt install ./OpenScope_0.2.0_amd64.deb`,
 then launch OpenScope from the application menu. Alternatively, make the AppImage
 executable and open it. See [Linux build/install notes](BUILD.md#linux--x64) for
 AppImage runtime requirements. Run the app as your normal user: it requests
@@ -60,16 +60,27 @@ next session. Reconnect a missing adapter and use **Restore network settings** i
 recovery remains pending. Addresses left by older builds without a recovery
 journal must be removed manually; the app reports conflicts before negotiation.
 
+## Updating from an earlier version
+
+Stop the session and quit OpenScope before installing a newer version. On
+Windows, restart the computer first if 0.1.0 is installed; see
+[Updating](KNOWN_ISSUES.md#updating) for the reason and the recovery steps.
+
 ## View and record
 
-Check that the live sonar display updates. Adjust range and display gain; verify
-that range changes actually take effect. Disabling sonar can fail intermittently,
-and range control can require a restart; see [known issues](KNOWN_ISSUES.md).
+Check the live image and confirm that range and gain adjustments take effect.
+After using **Disable sonar**, verify that the device stops transmitting.
+See [known issues](KNOWN_ISSUES.md) for troubleshooting.
 
-Scroll to **Recording & outputs**, choose a destination and recording format,
-then **Apply paths** before recording. You can record video, PNGs with metadata,
-or both. Stop recording before changing output formats or disconnecting a drive.
-Stop recording and the session before quitting the app.
+Under **Recording & outputs**, select a destination and choose **Apply paths**.
+Version 0.2.0 can record video, JPEG frames with embedded metadata, or both.
+Autosave defaults to five-minute clips, each with its own frame folder.
+Stop recording before changing formats or disconnecting a drive. Stop the
+session before quitting.
+
+Keep the angle CSV and metadata text alongside older 0.1.0 PNGs. See
+[offline conversion](../backend/README.md#offline-conversion) for processing
+both formats without a sonar connection.
 
 If startup fails, use **Export diagnostics** and follow the issue-reporting
 instructions. The current build has no automatic update workflow; install a

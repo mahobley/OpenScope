@@ -185,9 +185,15 @@ Range packet layout:
 
 Start from the selected template in [`backend/live_viewer/control.py`](../backend/live_viewer/control.py):
 the initial words are `14534642`, `47534642`, selector, `16534642` (each LE32).
-Relocate offsets 12, 16, and 24 by normal 32-bit addition.  At offset 20, `min` uses
-that same rule; every numeric range uses separate bank-byte and low-24-bit
-relocation.  This exception is empirical and should not be “simplified.”
+Offset 16 is the range command ID, `B + 0x35`: relocate only its low byte and
+keep the upper three bytes of `B`.  With normal addition, a base whose low byte is
+`0xcb` or higher carried into the next byte, and the GLS10 ignored every range
+change for that session while it kept streaming.  Offsets 12 and 24 (`B + 2`,
+`B + 4`) use the same low-byte relocation; this is **not yet hardware-verified**
+and only differs from normal addition for low bytes `0xfc`–`0xff`.  At offset 20,
+`min` uses normal addition; every numeric range uses separate bank-byte and
+low-24-bit relocation.  These exceptions are empirical and should not be
+“simplified.”
 
 Supported captured selectors are: `min`, 7, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50,
 55, 60, 65, 70, 75, 80, 90, 100, 110, 120, 135, 150, 175, and 200 ft.  The UI may
@@ -202,6 +208,10 @@ First send this generated 50224 state packet, where all four words are LE32:
   B, B+12, B+(0 enable / 1 disable), B+1
 ```
 
+The emulator adds these offsets to the low byte of `B` only, as for the range
+command ID.  This is **not yet hardware-verified** and only differs from normal
+addition for low bytes `0xf4`–`0xff`.
+
 Then send the command on TCP 50227:
 
 ```text
@@ -212,6 +222,13 @@ disable: d207efbe0a00000001070701020100a90101
 The conservative order is state then command; enable waits for a 50224 reply or
 50 ms, while disable does not wait.  Reverse order and a 500 ms gap also passed in
 paired tests.  State-only and command-only variants have not been qualified.
+
+The viewer polls the local emulator for dispatch status. The first dispatch
+has a 15-second queue limit. Once sent, it starts a confirmation window of
+five seconds (15 for the first Enable). Each queued retry carries the original
+confirmation deadline on the shared host monotonic clock. The viewer waits
+for dispatch or expiry before retrying. The emulator checks expiry at both
+TCP writes. These deadlines apply to the local control channel only.
 
 ## Captured values versus generated format
 

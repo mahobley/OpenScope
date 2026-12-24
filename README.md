@@ -15,6 +15,13 @@ Recording options are farther down the interface, below the visible area.*
 
 [Watch the demo video](https://youtu.be/OGPWhP_YDKI).
 
+## Source version 0.2.0
+
+The release candidate fixes range command wrapping and bounds sonar retries.
+It saves the original sonar JPEG with embedded metadata. The
+[offline converter](backend/README.md#offline-conversion) processes both new
+recordings and historical frames with separate metadata.
+
 ## Download and install
 
 OpenScope 0.1.0 is a beta release. All four packages have been tested with sonar
@@ -38,7 +45,7 @@ The macOS build is not notarized.
 the sonar network adapter and capture/send packets. On macOS and Linux, only
 the backend is elevated; Windows runs the application with administrator rights.
 
-**Known limitations:** disabling sonar sometimes does not work, and range control
+**0.1.0 limitations:** disabling sonar sometimes does not work, and range control
 sometimes requires a restart. Confirm the device response when using these
 controls. See [known issues and troubleshooting](docs/KNOWN_ISSUES.md).
 

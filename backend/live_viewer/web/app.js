@@ -142,19 +142,35 @@ window.addEventListener("keydown", ensureAudio);
 window.addEventListener("pointerdown", ensureAudio);
 
 function formatRecordingDuration(startedAt) {
-  const elapsedMilliseconds = Math.max(0, Math.floor(Date.now() - startedAt * 1000));
-  const totalSeconds = Math.floor(elapsedMilliseconds / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const centiseconds = Math.floor(elapsedMilliseconds % 1000 / 10);
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(centiseconds).padStart(2, "0")}`;
+  const totalSeconds = Math.max(0, Math.floor(Date.now() / 1000 - startedAt));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = String(Math.floor(totalSeconds % 3600 / 60)).padStart(2, "0");
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${minutes}:${seconds}` : `${minutes}:${seconds}`;
 }
 
-function updateRecordingTimer(id, active, startedAt) {
+// A recording split into clips shows the time in the current clip, that
+// clip's number as used in its file name, and the time since the first clip.
+function updateRecordingTimer(id, active, startedAt, clip, totalStartedAt, autosaving) {
   const timer = document.querySelector(id);
   timer.hidden = !active || startedAt == null;
-  if (!timer.hidden) timer.textContent = formatRecordingDuration(startedAt);
+  if (timer.hidden) return;
+  const split = clip != null && totalStartedAt != null
+    && (autosaving || totalStartedAt < startedAt);
+  timer.textContent = split
+    ? `${formatRecordingDuration(startedAt)} · clip ${clip} · ${formatRecordingDuration(totalStartedAt)}`
+    : formatRecordingDuration(startedAt);
+  timer.title = split
+    ? "Time in this clip · clip number · total recording time"
+    : "Recording time";
 }
+
+// A GLS10 left with its sonar off connects but sends no images. A normal
+// start is silent for a few seconds too, between connecting and the first
+// image, so the state has to last before the page calls the sonar disabled.
+const STARTUP_DISABLED_AFTER_MS = 6000;
+let connectedSilentSince = null;
+let sonarOffAtStartup = false;
 
 function updateNoSignalState(status) {
   const state = status.no_signal_state;
@@ -163,23 +179,39 @@ function updateNoSignalState(status) {
   const enableButton = document.querySelector("#empty-enable");
   sonarViewer.classList.toggle("is-no-signal", active && !image.getAttribute("src"));
   empty.hidden = !active;
-  if (!active) return;
+  if (!active) {
+    connectedSilentSince = null;
+    sonarOffAtStartup = false;
+    return;
+  }
 
   const waiting = state === "waiting";
   const enabling = status.sonar_pending === true;
   const canPromptForEnable = waiting && status.sonar_enabled !== true;
+  // Connected but silent: the GLS10 keeps a disabled sonar across sessions.
+  // Control sessions are up but no image has arrived: usually sonar is off,
+  // but a slow first frame or an image-path problem looks the same.
+  const connectedNoImages = canPromptForEnable && status.gls10_connected === true;
+  if (!connectedNoImages) connectedSilentSince = null;
+  else if (connectedSilentSince === null) connectedSilentSince = Date.now();
+  sonarOffAtStartup = connectedNoImages
+    && Date.now() - connectedSilentSince >= STARTUP_DISABLED_AFTER_MS;
   enableCallout.hidden = !canPromptForEnable;
   enableButton.disabled = enabling;
   enableButton.textContent = enabling ? "Enabling sonar…" : "Enable sonar";
-  empty.querySelector("strong").textContent = waiting
-    ? "No incoming sonar signal"
-    : "Sonar stream has stopped";
-  document.querySelector("#empty-detail").textContent = waiting
-    ? "No decoded sonar frames received yet."
-    : "Trying to re-establish the network connection. The last received frame is shown while it recovers.";
-  document.querySelector("#empty-guidance").textContent = canPromptForEnable
-    ? "Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears."
-    : "Check the sonar power, Ethernet connection, network adapter, and stream setting.";
+  empty.querySelector("strong").textContent = connectedNoImages
+    ? "GLS10 connected, waiting for sonar images"
+    : waiting ? "No incoming sonar signal" : "Sonar stream has stopped";
+  document.querySelector("#empty-detail").textContent = connectedNoImages
+    ? "The GLS10 is connected but no images have arrived. It keeps sonar switched off from an earlier session until it is enabled again, so sonar is probably off."
+    : waiting
+      ? "No decoded sonar frames received yet."
+      : "Trying to re-establish the network connection. The last received frame is shown while it recovers.";
+  document.querySelector("#empty-guidance").textContent = connectedNoImages
+    ? "Press Enable sonar to start transmitting. If images still do not appear, check the stream setting and network adapter."
+    : canPromptForEnable
+      ? "Press Enable sonar to start the stream, then check the sonar power, Ethernet connection, network adapter, and stream setting if no image appears."
+      : "Check the sonar power, Ethernet connection, network adapter, and stream setting.";
 }
 
 function drawHistogram(histogram) {
@@ -633,7 +665,7 @@ document.querySelector("#choose-recording-folder").addEventListener("click", asy
 document.querySelector("#recording-format").addEventListener("change", event => {
   const format = event.target.value;
   event.target.disabled = true;
-  action("set_recording_formats", {video: format !== "png", png: format !== "video"});
+  action("set_recording_formats", {video: format !== "frames", frames: format !== "video"});
 });
 document.querySelector("#apply-autosave").addEventListener("click", () => {
   action("set_autosave", {
@@ -687,7 +719,7 @@ async function refresh() {
     let connectionLabel = "Waiting for stream";
     if (sonarPending === false) connectionLabel = "Disabling sonar…";
     else if (sonarPending === true) connectionLabel = "Enabling sonar…";
-    else if (status.sonar_enabled === false) connectionLabel = "Sonar disabled";
+    else if (status.sonar_enabled === false || sonarOffAtStartup) connectionLabel = "Sonar disabled";
     else if (status.streaming) connectionLabel = "Live stream";
     else if (status.stream_stalled) connectionLabel = "Stream stalled";
     document.querySelector("#connection").textContent = connectionLabel;
@@ -719,10 +751,13 @@ async function refresh() {
         ? (status.sonar_requested === true ? "Failed to enable" : "Failed to disable")
         : sonarPending === false ? "Disabling sonar…"
         : (sonarPending === true ? "Enabling sonar…"
-          : (status.sonar_enabled === false ? "Disabled"
+          : (status.sonar_enabled === false || sonarOffAtStartup ? "Disabled"
             : (status.sonar_enabled === true ? "Enabled" : "Unknown")));
+    const disabledBanner = image.getAttribute("src")
+      ? "Sonar disabled · Last received frame" : "Sonar disabled";
     document.querySelectorAll(".sonar-disabled-banner").forEach(banner => {
-      banner.hidden = status.sonar_enabled !== false;
+      banner.hidden = status.sonar_enabled !== false && !sonarOffAtStartup;
+      banner.textContent = disabledBanner;
     });
     document.querySelector("#tilt").textContent = status.tilt_available === true
       ? `${status.tilt_degrees >= 0 ? "+" : ""}${status.tilt_degrees.toFixed(1)}°`
@@ -733,10 +768,16 @@ async function refresh() {
     document.querySelector("#reverse-tilt").classList.toggle("active", status.tilt_reversed === true);
     document.querySelector("#reverse-roll").classList.toggle("active", status.roll_reversed === true);
     const sonarToggle = document.querySelector("#sonar-toggle");
-    sonarToggle.textContent = sonarPending === false ? "Disabling sonar…"
-      : (sonarPending === true ? "Enabling sonar…"
-        : (status.sonar_enabled === true ? "Disable sonar" : "Enable sonar"));
-    sonarToggle.disabled = sonarPending === true || sonarPending === false;
+    // After a reconnect OpenScope sends the user's Disable again, which can
+    // wait up to a minute for the GLS10. Until it goes out the user may
+    // replace it; pressing the button then asks for Enable.
+    const restoreWaiting = status.sonar_restore_waiting === true;
+    sonarToggle.textContent = restoreWaiting ? "Keep sonar on"
+      : (sonarPending === false ? "Disabling sonar…"
+        : (sonarPending === true ? "Enabling sonar…"
+          : (status.sonar_enabled === true ? "Disable sonar" : "Enable sonar")));
+    sonarToggle.disabled = !restoreWaiting
+      && (sonarPending === true || sonarPending === false);
     const displayEnabled = status.display_enabled !== false;
     const displayToggle = document.querySelector("#display-toggle");
     displayToggle.textContent = displayEnabled ? "Hide display" : "Show display";
@@ -786,8 +827,8 @@ async function refresh() {
       range.style.setProperty("--maximum", `${status.intensity_max / 255 * 100}%`);
     }
     const format = document.querySelector("#recording-format");
-    format.value = status.record_video_enabled === false ? "png"
-      : (status.record_png_enabled === false ? "video" : "both");
+    format.value = status.record_video_enabled === false ? "frames"
+      : (status.record_frames_enabled === false ? "video" : "both");
     format.disabled = status.recording === true || status.recording_requested === true || status.autosave_raw === true;
     const recording = document.querySelector("#recording");
     recording.classList.toggle("active", status.recording === true);
@@ -796,16 +837,18 @@ async function refresh() {
       ? "Autosaving sonar"
       : (status.recording ? "Stop sonar recording"
         : status.recording_requested ? "Cancel pending recording" : "Record sonar");
-    updateRecordingTimer("#recording-timer", status.recording === true, status.recording_started_at);
+    updateRecordingTimer("#recording-timer", status.recording === true, status.recording_started_at,
+      status.recording_clip, status.recording_total_started_at, status.autosave_raw === true);
     const echogramRecording = document.querySelector("#echogram-recording");
     echogramRecording.classList.toggle("active", status.echogram_recording === true);
     echogramRecording.disabled = status.autosave_echogram === true;
     echogramRecording.textContent = status.autosave_echogram
-      ? "Autosaving echogram PNGs"
+      ? "Autosaving echogram"
       : (status.echogram_recording
-        ? "Finish and save echogram PNG"
+        ? "Finish and save echogram"
         : "Start echogram capture");
-    updateRecordingTimer("#echogram-recording-timer", status.echogram_recording === true, status.echogram_recording_started_at);
+    updateRecordingTimer("#echogram-recording-timer", status.echogram_recording === true, status.echogram_recording_started_at,
+      status.echogram_recording_clip, status.echogram_recording_total_started_at, status.autosave_echogram === true);
     if (!autosaveControlsInitialized) {
       document.querySelector("#autosave-raw").checked = status.autosave_raw === true;
       document.querySelector("#autosave-echogram").checked = status.autosave_echogram === true;

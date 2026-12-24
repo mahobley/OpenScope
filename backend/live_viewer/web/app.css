@@ -81,8 +81,8 @@ h1 { margin: 3px 0 0; font-size: clamp(1.65rem, 3vw, 2.5rem); line-height: 1; le
 .empty-label { display: block; margin-bottom: 7px; color: #ffb878; font: 800 .66rem/1.2 ui-monospace, monospace; letter-spacing: .12em; }
 .stream-empty strong { display: block; font-size: 1rem; }
 .stream-empty p { margin: 7px 0 0; color: #b4c6c3; font-size: .82rem; }
-.empty-enable-callout { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 11px 12px; border: 1px solid rgba(112, 223, 202, .52); border-radius: 8px; color: #dce9e7; background: rgba(112, 223, 202, .1); font-size: .78rem; font-weight: 700; }
-.empty-enable-callout button { flex: 0 0 auto; padding: 8px 12px; font-size: .75rem; }
+.empty-enable-callout { display: flex; justify-content: center; margin-top: 16px; }
+.empty-enable-callout button { flex: 0 0 auto; padding: 10px 22px; font-size: .8rem; }
 .empty-enable-callout[hidden] { display: none; }
 .stream-empty small { display: block; margin-top: 10px; color: #778f8c; font-size: .72rem; line-height: 1.45; }
 #sonar-panel .viewer.is-no-signal { min-height: 230px; }

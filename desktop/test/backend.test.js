@@ -171,6 +171,52 @@ for (const [code, message] of [[126, /authorization was cancelled/], [127, /desk
   });
 }
 
+test("a cancelled macOS administrator request says what to do next", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sonar-osascript-cancel-"));
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  const backend = new ControllerBackend({
+    platform: "darwin", appRoot: directory, isPackaged: false, userDataPath: directory,
+    homePath: directory, elevated: true, uid: 501, gid: 20, spawnImpl: () => child,
+  });
+  try {
+    const started = backend.start();
+    child.stderr.write("0:142: execution error: User canceled. (-128)\n");
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit("close", 1, null);
+    await assert.rejects(started, error => {
+      assert.match(error.message, /authorization was cancelled/);
+      assert.match(error.message, /Choose Retry and approve/);
+      assert.doesNotMatch(error.message, /-128|exited before readiness/);
+      assert.equal(error.title, "Administrator permission is needed");
+      return true;
+    });
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test("a macOS controller failure after authorization keeps its own error", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sonar-osascript-fail-"));
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  const backend = new ControllerBackend({
+    platform: "darwin", appRoot: directory, isPackaged: false, userDataPath: directory,
+    homePath: directory, elevated: true, uid: 501, gid: 20, spawnImpl: () => child,
+  });
+  try {
+    const started = backend.start();
+    child.stderr.write("controller crashed\n");
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit("close", 1, null);
+    await assert.rejects(started, error => {
+      assert.match(error.message, /exited before readiness \(status 1\): controller crashed/);
+      assert.equal(error.title, undefined);
+      return true;
+    });
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
 test("missing pkexec produces an actionable startup error", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sonar-no-pkexec-"));
   const child = new EventEmitter();
