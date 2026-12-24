@@ -2,7 +2,7 @@
 
 const {execFileSync} = require("node:child_process");
 const path = require("node:path");
-const {collectChromiumNotice, verifyLicenseFiles} = require("./verify-licenses");
+const {collectChromiumNotice, pruneReference, verifyLicenseFiles} = require("./verify-licenses");
 
 const UNUSED_PRIVACY_KEYS = [
   "NSAudioCaptureUsageDescription",
@@ -14,6 +14,7 @@ const UNUSED_PRIVACY_KEYS = [
 
 module.exports = async context => {
   const resources = collectChromiumNotice(context);
+  pruneReference(resources, context.electronPlatformName);
   verifyLicenseFiles(resources, {strictNative: true});
   if (context.electronPlatformName !== "darwin") return;
   const appName = `${context.packager.appInfo.productFilename}.app`;

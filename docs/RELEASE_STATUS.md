@@ -12,13 +12,125 @@ Still to do, in the order of the [release checklist](RELEASE_TODO.md):
 - the three checks-workflow jobs passing on the commit to be merged;
 - the release packages built from the merge commit on macOS, Windows and
   Linux, each with its packaged smoke check and strict native notice check;
-- the third-party source and notice ZIPs regenerated on each platform. None
-  has been generated for Linux 0.2.0;
+- the third-party source and notice ZIPs regenerated on each platform from
+  the merge commit. Those made so far, on all three platforms, came from
+  uncommitted files and say so on their first page;
+- an independent review of the Linux archives, which the macOS and Windows
+  archives have had;
 - the tag and the draft release.
 
 Electron stays at 44.7.2 for this release with one accepted advisory,
 recorded in the [dependency audit](DEPENDENCY_AUDIT.md). The packages are
 unsigned, as for 0.1.0.
+
+### Licensing findings — 2026-12-23
+
+The macOS and Windows source and notice archives built from the merge commit
+were reviewed independently against the packaged apps. Every pinned source
+hash matched, and every library in the native inventories had an entry. The
+review also found the gaps below. The packaging that produced the published
+0.1.0 archives was the same, so they applied to that release too.
+
+Each is now closed in the build itself, with a check that stops it returning.
+"Notices the build adds" and "Sources beyond the native build" in the
+[licensing guide](LICENSING.md) describe how.
+
+| Finding | Now |
+| --- | --- |
+| Electron's own FFmpeg (LGPL) had no source in the archives | Its source at the revision Chromium pins, and Electron's patches and build settings, are in every source archive |
+| Symphonia inside Electron (MPL) had no source statement | Its source as Chromium vendors it is in every source archive |
+| No notice on macOS for Mantle, ReactiveObjC, NumPy's Dragon4, zlib-ng inside Pillow, or OpenCV's Carotene and KleidiCV | Upstream texts added; KleidiCV's source is in the macOS source archive. NumPy's lapack-lite and libdivide texts, missing in the same way, are added on every platform |
+| PCRE2 and pugixml on Windows carried only a pointer to their licence, and libintl carried the GPL text | Their licence files now come from each package's verified source archive |
+| 31 Rust crate entries under librsvg and rav1e read "NOT FOUND" | Texts recovered from the crates on crates.io and shipped beside each list |
+| The MPL crates inside librsvg had no source statement | Their five source archives are in the Windows source archive. Linux does not bundle librsvg |
+
+Preparing these fixes turned up one more gap of the same kind, which the
+review had not listed: the Conda build of OpenCV on Windows compiles in Intel
+IPP, Intel ITT, CLAPACK and Eigen, and shipped only OpenCV's own licence.
+Their notices are added and Eigen's source (MPL) is in the source archive.
+
+A second review of the corrected archives found three more, now also closed:
+
+| Finding | Now |
+| --- | --- |
+| OpenCV's built-in Rubik fonts had no Open Font License text | Text added on every platform |
+| Python's licence did not cover the third-party code compiled into the interpreter and standard library | `Doc/license.rst` and the HACL* notice of the exact Python version added on every platform |
+| Qt on Windows carried only the LGPL text, not the notices for the other projects' code inside Qt Base | A file written from Qt's own attribution records is shipped beside the LGPL text |
+
+A third review of the Windows archives added three small corrections, made
+here but not yet confirmed by a Windows build: the FreeType and Independent
+JPEG Group acknowledgements are now stated in `THIRD_PARTY_NOTICES.md`,
+Graphite2's licence text comes from its source because its Conda package only
+points to it, and the OpenCV row now says which package each platform uses.
+
+The second review also asked for fuller attribution of the Rust crates that publish
+no licence file. Each entry now gives the crate's repository as well as the
+authors its `Cargo.toml` names. Three crates name no authors at all
+(`mutants`, `r-efi`, `wit-bindgen-rt`); for those the repository is the only
+attribution upstream provides.
+
+Limits that remain:
+
+- Electron's other Chromium components, including LGPL parts of Blink, are
+  covered by naming the exact Chromium tag and shipping Electron's patches,
+  not by hosting the Chromium tree.
+- The Linux package was first built with these changes on 2026-12-23, as an
+  AppImage and a DEB, and its archives were made the same day. The build's
+  check corrected the Qt version stated for Linux (6.12.1, not 6.12.0), and
+  reading the archive showed that Linux bundles neither librsvg nor OpenCV's
+  CLAPACK, so the statements and sources for those are now Windows only.
+  An independent review of the first Linux archives then found two notice
+  faults that only Linux has. libuuid carried util-linux's GPL text although
+  it is under the 3-clause BSD licence; its licence now comes from its
+  source, with the copyright notices from its source files. libxcrypt's
+  licence summary named BSD-licensed files without their terms; nothing in
+  the app uses that library, so it is no longer packaged. A second review
+  confirmed both and found that the Linux OpenCV compiles in part of MLAS,
+  Microsoft's MIT-licensed matrix kernels, with no notice; the notice is now
+  added and the build stops if OpenCV reports that part in a form with no
+  recorded notice. Windows does not build it.
+- A third review of the Linux archives found that OpenCV keeps the licences
+  of third-party code inside its modules in separate files, which no package
+  shipped: Berkeley SoftFloat and the DLPack header on every platform, and in
+  the Conda builds the MSCR table, Annoy, KAZE and AKAZE, Intel's object
+  tracker, KinectFusion and the WeChat QR reader. The WenQuanYi font that
+  OpenCV embeds had no attribution. A fourth review added nanoflann, whose
+  terms are only in the comments heading its two files in a module's
+  third-party folder. All are now added. They are every
+  licence file that OpenCV's build installs, every separate licence file
+  in the modules of OpenCV and OpenCV-contrib 5.0.0 that are built, and the
+  terms of the code in those modules' third-party folders. The build stops
+  on another OpenCV version, on a module that has not been checked, or when
+  Conda's OpenCV package installs a licence file with no entry.
+- Conda's recipe for the GNU runtime libraries on Linux also downloads GMP,
+  MPFR, MPC, ISL and gettext. Those are prerequisites for building the
+  compiler itself (the recipe turns native-language support off, so gettext
+  is not used). None of them supplies code to the runtime libraries the app
+  ships, and they are not in the source archive. The retained GCC source
+  names the exact archives in `contrib/prerequisites.sha512`, and holds
+  libquadmath's own GMP-derived code.
+- Copyright lines that appear only at the top of individual source files are
+  not reproduced one by one, with the exception of libuuid on Linux. Each
+  component's own licence files are shipped. For the components whose
+  licence requires source to be offered, the complete source, which holds
+  every such line, is in the source archive; for the others, such as OpenCV
+  and Python, it is upstream at the version named. A third review named
+  examples: on macOS, files in FFmpeg
+  (`jpeg2000htdec.c`, `uuid.c`), OpenCV (`stackblur.cpp`, `phasecorr.cpp`) and
+  Python's copy of Expat; on Windows, the LGPL libraries whose Conda packages
+  carry the licence text without a copyright line (FriBidi, gdk-pixbuf, LAME,
+  GLib, libiconv, libintl, Pango); on Linux, GLib, libiconv and libnsl. FFmpeg 8.1.3 has about 100 such files and
+  OpenCV's modules about 760.
+- Three Rust crates name no authors (`mutants`, `r-efi`, `wit-bindgen-rt`), so
+  their entries give only the repository. They are for UEFI, WASI and test
+  tooling and are probably not built into the Windows libraries; that has not
+  been confirmed.
+- The 0.1.0 archives already published are unchanged.
+
+The same review found compiled Python files, Finder files, unrelated
+documents and the build machine's folder names in the archives. Those are
+fixed, with checks that stop them returning; see "What the archives hold" in
+the [licensing guide](LICENSING.md).
 
 ## 0.1.0 checkpoint — 2026-10-15
 
@@ -57,7 +169,7 @@ until the new installer completed.
 ## Linux verification
 
 `build/native-conda` contains Python 3.12.15, NumPy 2.0.2, Pillow 12.3.0,
-OpenCV 5.0.0 / Qt 6.12.0, patched PNG/TIFF/OpenSSL, and an LGPL FFmpeg
+OpenCV 5.0.0 / Qt 6.12.1, patched PNG/TIFF/OpenSSL, and an LGPL FFmpeg
 8.1.3 rebuild with OpenH264. The initial Conda FFmpeg 8.1.2 was replaced before
 packaging. Exact Conda records/cache and replacement source hashes are retained.
 
@@ -79,7 +191,7 @@ Current evidence: `build/linux-final-rebuild-20261015.log`,
 ## Windows verification — 2026-10-15
 
 `build/native-conda` contains Python 3.12.15, OpenCV 5.0.0 / Qt
-6.12.0, Pillow 12.3.0, OpenSSL 3.6.5, PNG 1.6.59, TIFF 4.7.2 and shared LGPL
+6.12.1, Pillow 12.3.0, OpenSSL 3.6.5, PNG 1.6.59, TIFF 4.7.2 and shared LGPL
 FFmpeg 9.0.2. The actual avutil DLL reports LGPL v3+ with GPL disabled.
 
 Runtime media acceptance passes FFV1 AVI/MKV, H.264 MP4/M4V, JPEG/PNG and Pillow.

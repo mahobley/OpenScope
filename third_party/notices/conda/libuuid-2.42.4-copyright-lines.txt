@@ -1,0 +1,34 @@
+Copyright notices in the source files of libuuid 2.42.4
+
+The licence file of libuuid states its terms without naming the copyright
+holders. Their notices are at the top of the individual source files and are
+reproduced here from the source the library was built from. The licence
+text itself is in the files beside this one.
+
+Source archive: v2.42.4.tar.gz
+https://github.com/util-linux/util-linux/archive/refs/tags/v2.42.4.tar.gz
+SHA-256 e1d38037dab761a2d39114d88a6744ffd5a4576efa29fe41e1dfbd8453891fe7
+Folder in the source: libuuid/src
+Libraries covered: uuid
+Written by scripts/recover_conda_copyright_lines.py. Do not edit by hand.
+
+Copyright (C) 1996, 1997 Theodore Ts'o.
+  clear.c, compare.c, copy.c, isnull.c, pack.c, parse.c, unpack.c, unparse.c, uuidP.h
+
+Copyright (C) 1996, 1997, 1998 Theodore Ts'o.
+  test_uuid.c, uuid.h
+
+Copyright (C) 1996, 1997, 1998, 1999 Theodore Ts'o.
+  gen_uuid.c
+
+Copyright (C) 1998, 1999 Theodore Ts'o.
+  uuid_time.c
+
+Copyright (C) 2007 Theodore Ts'o.
+  uuidd.h
+
+Copyright (C) 2011-2017 Kareil Zak <kzak@redhat.com>
+  libuuid.sym
+
+Copyright (C) 2017 Philip Prindeville
+  predefined.c

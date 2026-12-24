@@ -1,0 +1,14 @@
+KleidiCV 26.03
+
+OpenCV 5.0.0 downloads KleidiCV while it is built for Arm and compiles it into
+its libraries.
+
+Copyright 2023 - 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+Third party copyrights are property of their respective owners.
+
+KleidiCV is licensed under the Apache License, Version 2.0. Its text, copied
+from LICENSES/Apache-2.0.txt in the KleidiCV 26.03 source archive, is in
+kleidicv-26.03-Apache-2.0.txt next to this file. KleidiCV has no NOTICE file.
+
+Source: https://gitlab.arm.com/kleidi/kleidicv/-/archive/26.03/kleidicv-26.03.tar.gz
+The same archive is in the macOS third-party source archive of each release.

@@ -1,0 +1,78 @@
+Licence texts for Rust crates compiled into rav1e 0.8.1
+
+The THIRDPARTY.yml that comes with rav1e lists every crate compiled into it,
+with each crate's licence text. For the crates below it records the text as
+"NOT FOUND". Each crate was fetched from crates.io, at the address and SHA-256
+given, to look for it. Where the crate ships the text, it is given here. Where
+it ships none, the entry names the authors in the crate's Cargo.toml, its
+repository, and the standard text of the licence declared there. A standard
+text is a template: where it says "<year> <copyright holders>", read the
+authors named in the entry. Paths that begin with reference/ are in the
+reference folder of these notices.
+
+THIRDPARTY.yml covers the library's whole dependency list. That can include
+crates that are only built for other systems and are not in this package.
+
+Written by scripts/recover_conda_crate_licenses.py.
+
+=== av-metrics 0.9.1 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Josh Holmer <jholmer.in@gmail.com>
+Repository: https://github.com/rust-av/av-metrics
+Source: https://static.crates.io/crates/av-metrics/av-metrics-0.9.1.crate
+SHA-256: 996ce95bbdb0203e5b91d4a0c9b81c0d67d11c80f884482a0c1ea19e732e3530
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== libfuzzer-sys 0.4.9 ===
+Declared licence: (MIT OR Apache-2.0) AND NCSA
+Authors named in Cargo.toml: The rust-fuzz Project Developers
+Repository: https://github.com/rust-fuzz/libfuzzer
+Source: https://static.crates.io/crates/libfuzzer-sys/libfuzzer-sys-0.4.9.crate
+SHA-256: cf78f52d400cf2d84a3a973a78a592b4adc535739e0a5597a0da6f0c357adc75
+NCSA: the crate ships no file with this text. The standard text is reference/licenses/conda/NCSA.txt.
+
+=== profiling 1.0.16 ===
+Declared licence: MIT OR Apache-2.0
+Authors named in Cargo.toml: Philip Degarmo <aclysma@gmail.com>
+Repository: https://github.com/aclysma/profiling
+Source: https://static.crates.io/crates/profiling/profiling-1.0.16.crate
+SHA-256: afbdc74edc00b6f6a218ca6a5364d6226a259d4b8ea1af4a0ea063f27e179f4d
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+
+=== profiling-procmacros 1.0.16 ===
+Declared licence: MIT OR Apache-2.0
+Authors named in Cargo.toml: Philip Degarmo <aclysma@gmail.com>
+Repository: https://github.com/aclysma/profiling
+Source: https://static.crates.io/crates/profiling-procmacros/profiling-procmacros-1.0.16.crate
+SHA-256: a65f2e60fbf1063868558d69c6beacf412dc755f9fc020f514b7955fc914fe30
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+
+=== r-efi 5.2.0 ===
+Declared licence: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+Authors named in Cargo.toml: none; see the repository
+Repository: https://github.com/r-efi/r-efi
+Source: https://static.crates.io/crates/r-efi/r-efi-5.2.0.crate
+SHA-256: 74765f6d916ee2faa39bc8e68e4f3ed8949b48cccdac59983d287a7cb71ce9c5
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+LGPL-2.1-or-later: the crate ships no file with this text. The standard text is reference/licenses/LGPL-2.1.txt.
+
+=== simd_helpers 0.1.0 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Luca Barbato <lu_zero@gentoo.org>
+Repository: https://github.com/lu-zero/simd_helpers
+Source: https://static.crates.io/crates/simd_helpers/simd_helpers-0.1.0.crate
+SHA-256: 95890f873bec569a0362c235787f3aca6e1e887302ba4840839bcc6459c42da6
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== wit-bindgen-rt 0.39.0 ===
+Declared licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Authors named in Cargo.toml: none; see the repository
+Repository: https://github.com/bytecodealliance/wit-bindgen
+Source: https://static.crates.io/crates/wit-bindgen-rt/wit-bindgen-rt-0.39.0.crate
+SHA-256: 6f42320e61fe2cfd34354ecb597f86f413484a798ba44a8ca1165c58d42da6c1
+Apache-2.0 WITH LLVM-exception: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt and reference/licenses/conda/LLVM-exception.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.

@@ -79,21 +79,23 @@ engine_analysis = analysis("head_unit_emulator.py")
 viewer_analysis = analysis("live_viewer/live_viewer.py")
 
 # Conda's NumPy hook recursively collects Python's optional Readline library
-# even though the readline module is excluded above. Keep it out only after
-# proving no retained native input requires it.
+# even though the readline module is excluded above, and libcrypt (libxcrypt)
+# although the crypt module is not frozen. Keep them out only after proving no
+# retained native input requires them.
+UNUSED_LIBRARIES = ("libreadline.", "libhistory.", "libcrypt.")
 if sys.platform == "linux" and (Path(sys.base_prefix) / "conda-meta").is_dir():
     from PyInstaller.depend.bindepend import get_imports
     checked = set()
     for graph in (controller_analysis, engine_analysis, viewer_analysis):
-        retained = [entry for entry in graph.binaries if not Path(entry[0]).name.startswith(("libreadline.", "libhistory."))]
+        retained = [entry for entry in graph.binaries if not Path(entry[0]).name.startswith(UNUSED_LIBRARIES)]
         for name, source, kind in retained:
             if kind not in {"BINARY", "EXTENSION"} or source in checked:
                 continue
             checked.add(source)
-            if any(Path(dependency).name.startswith(("libreadline.", "libhistory.")) for dependency, _ in get_imports(source)):
-                raise RuntimeError(f"Unexpected Readline dependency requires review: {source}")
+            if any(Path(dependency).name.startswith(UNUSED_LIBRARIES) for dependency, _ in get_imports(source)):
+                raise RuntimeError(f"Unexpected Readline or libcrypt dependency requires review: {source}")
         graph.binaries = retained
-        graph.datas = [entry for entry in graph.datas if not Path(entry[0]).name.startswith(("libreadline.", "libhistory."))]
+        graph.datas = [entry for entry in graph.datas if not Path(entry[0]).name.startswith(UNUSED_LIBRARIES)]
 
 controller_pyz = PYZ(controller_analysis.pure)
 engine_pyz = PYZ(engine_analysis.pure)

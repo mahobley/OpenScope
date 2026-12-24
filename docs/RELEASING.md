@@ -35,6 +35,13 @@ remaining validation work.
       `runtime-build.json` for actual FFmpeg flags and bundled Qt versions.
 - [ ] Supply exact corresponding library sources, patches, and build recipes;
       complete and retain the platform source review record from LICENSING.md.
+- [ ] Generate the source and notice archives with the platform's
+      `scripts/package_*_sources.py` script, and publish them as it wrote them.
+      Do not assemble or edit an archive by hand: the script's checks keep
+      build-machine paths, by-products and other platforms' files out. See
+      "What the archives hold" in LICENSING.md.
+- [ ] If a build stops because a licence text or a source is not recorded,
+      follow "Notices the build adds" in LICENSING.md. Do not bypass the check.
 - [ ] Exercise the documented LGPL library replacement/rebuild procedure.
 - [ ] Record exact tested OS versions, models, adapters, and firmware. Keep the
       tested macOS/Windows/Linux platforms, unsigned installer disclosure,

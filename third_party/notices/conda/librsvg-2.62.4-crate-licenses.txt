@@ -1,0 +1,153 @@
+Licence texts for Rust crates compiled into librsvg 2.62.4
+
+The THIRDPARTY.yml that comes with librsvg lists every crate compiled into it,
+with each crate's licence text. For the crates below it records the text as
+"NOT FOUND". Each crate was fetched from crates.io, at the address and SHA-256
+given, to look for it. Where the crate ships the text, it is given here. Where
+it ships none, the entry names the authors in the crate's Cargo.toml, its
+repository, and the standard text of the licence declared there. A standard
+text is a template: where it says "<year> <copyright holders>", read the
+authors named in the entry. Paths that begin with reference/ are in the
+reference folder of these notices.
+
+THIRDPARTY.yml covers the library's whole dependency list. That can include
+crates that are only built for other systems and are not in this package.
+
+Written by scripts/recover_conda_crate_licenses.py.
+
+=== block 0.1.6 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Steven Sheldon
+Repository: http://github.com/SSheldon/rust-block
+Source: https://static.crates.io/crates/block/block-0.1.6.crate
+SHA-256: 0d8c1fef690941d3e7788d328517591fecc684c084084702d6ff1641e993699a
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== cssparser-color 0.3.0 ===
+Declared licence: MPL-2.0
+Authors named in Cargo.toml: Emilio Cobos Álvarez <emilio@crisal.io>
+Repository: https://github.com/servo/rust-cssparser
+Source: https://static.crates.io/crates/cssparser-color/cssparser-color-0.3.0.crate
+SHA-256: 6eeef9ae8c0e112edd89eb6406b3156ffa99c7e037b3baef1dbdf4158d35c324
+MPL-2.0: the crate ships no file with this text. The standard text is reference/licenses/MPL-2.0.txt.
+
+=== encoding_rs 0.8.35 ===
+Declared licence: (Apache-2.0 OR MIT) AND BSD-3-Clause
+Authors named in Cargo.toml: Henri Sivonen <hsivonen@hsivonen.fi>
+Repository: https://github.com/hsivonen/encoding_rs
+Source: https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.35.crate
+SHA-256: 75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3
+BSD-3-Clause: LICENSE-WHATWG from the crate:
+
+Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+=== fxhash 0.2.1 ===
+Declared licence: Apache-2.0/MIT
+Authors named in Cargo.toml: cbreeden <github@u.breeden.cc>
+Repository: https://github.com/cbreeden/fxhash
+Source: https://static.crates.io/crates/fxhash/fxhash-0.2.1.crate
+SHA-256: c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== mac 0.1.1 ===
+Declared licence: MIT/Apache-2.0
+Authors named in Cargo.toml: Jonathan Reem <jonathan.reem@gmail.com>
+Repository: https://github.com/reem/rust-mac.git
+Source: https://static.crates.io/crates/mac/mac-0.1.1.crate
+SHA-256: c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+
+=== malloc_buf 0.0.6 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Steven Sheldon
+Repository: https://github.com/SSheldon/malloc_buf
+Source: https://static.crates.io/crates/malloc_buf/malloc_buf-0.0.6.crate
+SHA-256: 62bb907fe88d54d8d9ce32a3cceab4218ed2f6b7d35617cafe9adf84e43919cb
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== mutants 0.0.3 ===
+Declared licence: MIT
+Authors named in Cargo.toml: none; see the repository
+Repository: https://github.com/sourcefrog/cargo-mutants
+Source: https://static.crates.io/crates/mutants/mutants-0.0.3.crate
+SHA-256: bc0287524726960e07b119cebd01678f852f147742ae0d925e6a520dca956126
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== objc-foundation 0.1.1 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Steven Sheldon
+Repository: http://github.com/SSheldon/rust-objc-foundation
+Source: https://static.crates.io/crates/objc-foundation/objc-foundation-0.1.1.crate
+SHA-256: 1add1b659e36c9607c7aab864a76c7a4c2760cd0cd2e120f3fb8b952c7e22bf9
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== objc_id 0.1.1 ===
+Declared licence: MIT
+Authors named in Cargo.toml: Steven Sheldon
+Repository: http://github.com/SSheldon/rust-objc-id
+Source: https://static.crates.io/crates/objc_id/objc_id-0.1.1.crate
+SHA-256: c92d4ddb4bd7b50d730c215ff871754d0da6b2178849f8a2a2ab69712d0c073b
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== selectors 0.31.0 ===
+Declared licence: MPL-2.0
+Authors named in Cargo.toml: The Servo Project Developers
+Repository: https://github.com/servo/stylo
+Source: https://static.crates.io/crates/selectors/selectors-0.31.0.crate
+SHA-256: 5685b6ae43bfcf7d2e7dfcfb5d8e8f61b46442c902531e41a32a9a8bf0ee0fb6
+MPL-2.0: the crate ships no file with this text. The standard text is reference/licenses/MPL-2.0.txt.
+
+=== wide 0.7.33 ===
+Declared licence: Zlib OR Apache-2.0 OR MIT
+Authors named in Cargo.toml: Lokathor <zefria@gmail.com>
+Repository: https://github.com/Lokathor/wide
+Source: https://static.crates.io/crates/wide/wide-0.7.33.crate
+SHA-256: 0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+
+=== winapi-i686-pc-windows-gnu 0.4.0 ===
+Declared licence: MIT/Apache-2.0
+Authors named in Cargo.toml: Peter Atashian <retep998@gmail.com>
+Repository: https://github.com/retep998/winapi-rs
+Source: https://static.crates.io/crates/winapi-i686-pc-windows-gnu/winapi-i686-pc-windows-gnu-0.4.0.crate
+SHA-256: ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
+
+=== winapi-x86_64-pc-windows-gnu 0.4.0 ===
+Declared licence: MIT/Apache-2.0
+Authors named in Cargo.toml: Peter Atashian <retep998@gmail.com>
+Repository: https://github.com/retep998/winapi-rs
+Source: https://static.crates.io/crates/winapi-x86_64-pc-windows-gnu/winapi-x86_64-pc-windows-gnu-0.4.0.crate
+SHA-256: 712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f
+MIT: the crate ships no file with this text. The standard text is reference/licenses/conda/MIT.txt.
+Apache-2.0: the crate ships no file with this text. The standard text is reference/licenses/Apache-2.0.txt.
